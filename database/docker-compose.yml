@@ -1,0 +1,359 @@
+# ============================================================================
+# STRATUM-CORE — database
+# Repository: stratum-core
+# Isolation by design, not by discipline.
+# ============================================================================
+#
+# Component ......... database
+# Function .......... Multi-engine persistence tier (Relational and Document persistence)
+#                     protected behind an air-gapped network
+#                     and a hardened Layer 4 TCP Stream Boundary Proxy.
+# Artifact .......... docker-compose.yml
+# Revision .......... 2.0.0
+# Status ............ Production
+#
+# ----------------------------------------------------------------------------
+# 1. ARCHITECTURAL OVERVIEW
+# ----------------------------------------------------------------------------
+# The database tier implements the Stratum Boundary Client Pattern:
+#
+#   - Air-Gapped Network (`database_internal`): Marked with `internal: true`.
+#     Persistence engines have ZERO access to the public internet and CANNOT
+#     be reached directly from the DMZ or web applications.
+#   - Layer 4 Boundary TCP Proxy (`nginx-database`): The only container with
+#     dual network interfaces (`database_internal` + `stratum_dmz`). It proxies
+#     raw TCP streams (PostgreSQL :5432, MongoDB :27017) to eliminate
+#     lateral movement vectors.
+#   - Stateless Host Exposure: Zero host ports published (127.0.0.1 / 0.0.0.0).
+#   - Automated Topology Discovery: `mongodb-init-replicaset` ensures the
+#     single-node replica set announces the Layer 4 proxy address to prevent
+#     client-side split-brain and topology resolution crashes.
+#
+# ----------------------------------------------------------------------------
+# 2. DEPLOYMENT PREREQUISITES & ORDER
+# ----------------------------------------------------------------------------
+#   1. dmz/        -> provisions stratum_dmz network
+#   2. gateway/    -> deploys Cloudflare Tunnel & Nginx Proxy Manager
+#   3. database/   (this component) -> deploys persistence tier & proxy
+#
+# ============================================================================
+
+x-defaults: &defaults
+  restart: always
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+      compress: "true"
+
+name: stratum-database
+
+services:
+
+  # --------------------------------------------------------------------------
+  # 1. Relational Engine (PostgreSQL)
+  # --------------------------------------------------------------------------
+  postgres:
+    <<: *defaults
+    image: ${POSTGRES_IMAGE:-postgres:latest}
+    container_name: stratum-database-postgres
+    init: true
+
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      POSTGRES_USER: ${POSTGRES_USER:-stratum_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-stratum_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    networks:
+      - database_internal
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
+      - /var/run/postgresql:size=16m,mode=0775,uid=70,gid=70,nosuid,nodev,noexec
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+
+    pids_limit: 150
+    mem_limit: 512m
+    memswap_limit: 512m
+
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.repository: "stratum-core"
+      com.stratum-core.component: "database"
+      com.stratum-core.role: "relational-engine"
+      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d$$POSTGRES_DB"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # --------------------------------------------------------------------------
+  # 2a. MongoDB Keyfile Bootstrap (Transient Init Container)
+  # --------------------------------------------------------------------------
+  mongodb-init-keyfile:
+    image: ${MONGO_IMAGE:-mongo:latest}
+    container_name: stratum-database-mongodb-init-keyfile
+    restart: "no"
+    networks:
+      - database_internal
+    volumes:
+      - mongodb_config:/data/configdb
+    command:
+      - "bash"
+      - "-c"
+      - |
+        if [ ! -f /data/configdb/mongo-keyfile ]; then
+          openssl rand -base64 756 > /data/configdb/mongo-keyfile
+          chown 999:999 /data/configdb/mongo-keyfile
+          chmod 400 /data/configdb/mongo-keyfile
+          echo "mongo-keyfile generado con permisos 400 para UID 999."
+        else
+          echo "mongo-keyfile ya existe en el volumen persistente."
+        fi
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.repository: "stratum-core"
+      com.stratum-core.component: "database"
+      com.stratum-core.role: "keyfile-bootstrap"
+      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+  # --------------------------------------------------------------------------
+  # 2b. Document Engine (MongoDB)
+  # --------------------------------------------------------------------------
+  mongodb:
+    <<: *defaults
+    image: ${MONGO_IMAGE:-mongo:latest}
+    container_name: stratum-database-mongodb
+    init: true
+
+    depends_on:
+      mongodb-init-keyfile:
+        condition: service_completed_successfully
+
+    command: ["--replSet", "rs0", "--bind_ip_all", "--keyFile", "/data/configdb/mongo-keyfile"]
+
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      GLIBC_TUNABLES: "glibc.pthread.rseq=1"
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+
+    networks:
+      - database_internal
+
+    read_only: true
+
+    tmpfs:
+      - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+      - SETPCAP
+
+    pids_limit: 200
+    mem_limit: 1g
+    memswap_limit: 1g
+
+    stop_signal: SIGTERM
+    stop_grace_period: 60s
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.repository: "stratum-core"
+      com.stratum-core.component: "database"
+      com.stratum-core.role: "document-engine"
+      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --port 27017 --eval 'db.adminCommand({ping:1}).ok' --quiet | grep -q 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # --------------------------------------------------------------------------
+  # 3. Replica Set Automated Initializer (Transient Bootstrap Container)
+  # --------------------------------------------------------------------------
+  mongodb-init-replicaset:
+    image: ${MONGO_IMAGE:-mongo:latest}
+    container_name: stratum-database-mongodb-init
+    restart: "no"
+    networks:
+      - database_internal
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    command:
+      - "bash"
+      - "-c"
+      - |
+        mongosh --host stratum-database-mongodb:27017 -u "$$MONGO_ROOT_USERNAME" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --eval '
+          try {
+            var status = rs.status();
+            if (status.ok === 1) {
+              var cfg = rs.conf();
+              if (cfg.members[0].host !== "stratum-database-nginx:27017") {
+                cfg.members[0].host = "stratum-database-nginx:27017";
+                rs.reconfig(cfg, {force: true});
+                print("ReplicaSet reconfigurado exitosamente hacia stratum-database-nginx:27017");
+              } else {
+                print("ReplicaSet ya esta configurado con stratum-database-nginx:27017");
+              }
+            }
+          } catch (e) {
+            print("Inicializando ReplicaSet rs0 por primera vez...");
+            rs.initiate({
+              _id: "rs0",
+              members: [{ _id: 0, host: "stratum-database-nginx:27017" }]
+            });
+            print("ReplicaSet rs0 inicializado exitosamente.");
+          }
+        '
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.repository: "stratum-core"
+      com.stratum-core.component: "database"
+      com.stratum-core.role: "replicaset-bootstrap"
+      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+  # --------------------------------------------------------------------------
+  # 4. Layer 4 TCP Stream Boundary Proxy (Nginx)
+  # --------------------------------------------------------------------------
+  nginx-database:
+    <<: *defaults
+    image: ${NGINX_IMAGE:-nginx:alpine}
+    container_name: stratum-database-nginx
+    init: true
+
+    entrypoint: ["nginx", "-g", "daemon off;"]
+
+    user: "101:101"
+
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+
+    networks:
+      database_internal:
+      stratum_dmz:
+        aliases:
+          - stratum-database-core
+
+    read_only: true
+
+    tmpfs:
+      - /var/cache/nginx:size=64m,mode=0777,uid=101,gid=101,nosuid,nodev,noexec
+      - /var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec
+      - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    pids_limit: 100
+    mem_limit: 64m
+    memswap_limit: 64m
+
+    stop_signal: SIGTERM
+    stop_grace_period: 10s
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.repository: "stratum-core"
+      com.stratum-core.component: "database"
+      com.stratum-core.role: "boundary-client"
+      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/healthz || wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 30s
+      start_interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  database_internal:
+    name: stratum_database_internal
+    driver: bridge
+    internal: true
+
+  stratum_dmz:
+    name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
+    external: true
+
+volumes:
+  postgres_data:
+    name: stratum-database-postgres-data
+  mongodb_data:
+    name: stratum-database-mongodb-data
+  mongodb_config:
+    name: stratum-database-mongodb-config
