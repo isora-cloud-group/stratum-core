@@ -1,0 +1,22 @@
+# ============================================================================
+# STRATUM-CORE — dmz
+# Repository: stratum-core
+# Isolation by design, not by discipline.
+# ============================================================================
+
+# Environment files. Must never be committed to version control.
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# Runtime data and secrets. Reserved for future use.
+data/
+secrets/
+
+# Operating system artifacts
+.DS_Store
+Thumbs.db
