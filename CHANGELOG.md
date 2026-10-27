@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Layer 4 TCP Stream Boundary Proxy (`stratum-database-nginx`) for isolated internal streaming.
 - Architecture Decision Records (ADRs) in `docs/adr/`.
 - Automated GitHub Actions workflow to validate Compose specifications.
-- FSL-1.1-Apache-2.0 licensing.
+- Apache-2.0 licensing.
 
 ### Changed
 - Replaced direct DMZ attachments with isolated internal bridge networks (`internal: true`).

@@ -258,4 +258,4 @@ data layer) enforce that constraint in their own network declarations.
 | Revision | 1.0.0 |
 | Status | Production |
 | Classification | Public / Architecture Specification |
-| License | FSL-1.1-Apache-2.0 |
+| License | Apache-2.0 |
