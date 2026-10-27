@@ -5,14 +5,16 @@
 > *(“Isolation by design, not by discipline”)*  
 >  
 > *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
+>
+> 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
 
-[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Core%20v1.2-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
+[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#2-architecture)
 [![Author](https://img.shields.io/badge/Author-Sandra%20Puerto%20%7C%20Isora-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://stratum.isora.com.co)
 [![Ingress](https://img.shields.io/badge/Ingress-Multi--Organization%20Tunnels-0284c7?style=for-the-badge&logo=cloudflare&logoColor=white)](gateway/README.md)
 [![Security](https://img.shields.io/badge/Security-Cap--Drop%20%7C%20Isolated%20Data%20Tier-emerald?style=for-the-badge)](SECURITY.md)
-[![License](https://img.shields.io/badge/License-FSL--1.1--Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
-Designed and implemented by **Sandra Gabriela Puerto Torres**, Stratum addresses the cost and complexity of hosting multiple organizations' applications on managed cloud services. It lets independent organizations share one host while keeping their **ingress paths, credentials and data tier separated**, and without port collisions.
+Designed by **Sandra Gabriela Puerto Torres**, Stratum addresses the cost and complexity of hosting multiple organizations' applications on managed cloud services. It lets independent organizations share one host while keeping their **ingress paths, credentials and data tier separated**, and without port collisions.
 
 ---
 
@@ -278,7 +280,7 @@ Expected networks:
 
 ```
 stratum-core/
-├── LICENSE                 # FSL-1.1-Apache-2.0 license
+├── LICENSE                 # Apache-2.0 license
 ├── README.md               # Architecture and technical specification
 ├── SECURITY.md             # Vulnerability disclosure protocol
 ├── CONTRIBUTING.md         # Contribution guidelines
@@ -330,9 +332,8 @@ develop/SGPT/
 
 ## 9. Author & Ownership
 
-**Stratum-Core** was designed and implemented by **Sandra Gabriela Puerto Torres** and is the intellectual property of the author and all her associated brands (including **Isora Cloud Group**).
-
-* **Architecture & Infrastructure:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
 * **Approach:** *Systems should be financially viable, structurally separated and resilient, without requiring oversized cloud budgets.*
 * **Intended use cases:** self-hosted platforms for small organizations, agencies hosting several clients, and managed-service scenarios on private infrastructure.
 * **Stack:** PHP/Laravel, Linux, Docker, Proxmox VE, Cloudflare Tunnel, Nginx
@@ -345,7 +346,7 @@ develop/SGPT/
 
 ## 10. License
 
-Distributed under the Functional Source License, Version 1.1, Apache 2.0 Change License (FSL-1.1-Apache-2.0). See [LICENSE](LICENSE) for the full text.
+Distributed under the **Apache License, Version 2.0 (Apache-2.0)**. See [LICENSE](LICENSE) for the full text.
 
 ---
 

@@ -1,0 +1,16 @@
+# .cursorrules — Stratum-Core Rules for AI and IDE
+
+# 1. Architectural Integrity
+- Never expose ports on the host (do NOT add `ports:` with `0.0.0.0` or `127.0.0.1` mappings).
+- The network `stratum_database_internal` MUST always have `internal: true`.
+- Containers must include security options: `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`.
+- Always verify compose files with `docker compose config` before committing.
+
+# 2. Versioning & Licensing
+- All artifacts must specify: Apache License, Version 2.0 (Apache-2.0).
+- Author and Copyright: Sandra Gabriela Puerto Torres / Isora Cloud Group.
+- Canonical URLs point to https://sandrapuerto.com and https://stratum.isora.com.co.
+- Motto: "Aislamiento por diseño, no por disciplina".
+
+# 3. Documentation
+- Keep README.md and docs/ updated when adding or changing service definitions.
