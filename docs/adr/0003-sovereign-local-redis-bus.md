@@ -21,8 +21,9 @@ In a multi-tenant platform:
 ## 2. Decision Outcome
 
 We decided to deploy **Sovereign Local Redis Containers per Organization Island**:
-* Each workload stack (e.g., `stratum-app-${TENANT_ORG}-overleaf-redis` or `stratum-app-${TENANT_ORG}-laravel-redis`) provisions its own dedicated Redis instance running inside `stratum_${TENANT_ORG}_internal`.
-* The Redis instance enforces a hard memory ceiling (e.g. `--maxmemory 200mb`), `allkeys-lru` eviction policy, and disables high-risk administrative commands (`CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`).
+* The sovereign Redis instance is provisioned within the Organization Island (`stratum-org`, under the `cache` profile) running inside `stratum_${TENANT_ORG}_internal`. It serves as the unified, isolated in-memory broker and event bus for all workloads belonging to that tenant, eliminating wasteful duplication while preserving absolute multi-tenant isolation.
+* Individual workload stacks (`stratum-laravel`, `stratum-overleaf`, `stratum-node`, `stratum-spring`, `stratum-python`) connect directly to `redis:6379` in production, and retain an optional `standalone` profile to spin up a local instance during isolated developer testing.
+* The Redis instance enforces a hard memory ceiling (e.g. `--maxmemory 256mb`), `allkeys-lru` or `volatile-lru` eviction policy, and disables high-risk administrative commands (`CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`).
 * The root filesystem of Redis is mounted `read_only: true`.
 
 ---
