@@ -4,9 +4,12 @@
 ## Stratum Sovereign Multi-Tenant Architecture
 ### Isolation-by-Design Tooling Suite
 
-[![Organization: Isora Cloud Group](https://img.shields.io/badge/Organization-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
-[![Architect: Sandra Puerto](https://img.shields.io/badge/Architect-Sandra%20Puerto-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://sandrapuerto.com)
-[![Powered By: Antigravity AI](https://img.shields.io/badge/Powered%20By-Google%20Antigravity%20AI-6366f1?style=for-the-badge&logo=google&logoColor=white)](#)
+[![Commercial Brand & Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
+[![Copyright & Architecture](https://img.shields.io/badge/Copyright%20%26%20Architect-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
+[![GitHub](https://img.shields.io/badge/GitHub-@sandra--puerto-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sandra-puerto)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
+[![Code Implementation](https://img.shields.io/badge/Powered%20By-Google%20Antigravity%20AI-6366f1?style=for-the-badge&logo=google&logoColor=white)](#)
+[![Initial Synthesis](https://img.shields.io/badge/v1%20Synthesis-DeepSeek-0ea5e9?style=for-the-badge&logo=deepseek&logoColor=white)](#)
 [![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#2-architecture)
 [![Ingress](https://img.shields.io/badge/Ingress-Multi--Organization%20Tunnels-0284c7?style=for-the-badge&logo=cloudflare&logoColor=white)](gateway/README.md)
 [![Security](https://img.shields.io/badge/Security-Cap--Drop%20%7C%20Isolated%20Data%20Tier-emerald?style=for-the-badge)](SECURITY.md)
@@ -26,7 +29,7 @@
 >
 > 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
 
-Designed and directed by **Sandra Gabriela Puerto Torres** (Isora Cloud Group), powered by agentic implementation with **Google Antigravity AI**, Stratum addresses the cost and complexity of hosting multiple organizations' applications on managed cloud services. It lets independent organizations share one host while keeping their **ingress paths, credentials and data tier separated**, and without port collisions.
+Architecture conceived, designed, and copyrighted by **Sandra Gabriela Puerto Torres (SGPT)**, distributed under the commercial brand **Isora Cloud Group**, and implemented with AI engineering support from **Google Antigravity AI** (lead agentic architecture & pair programming) and **DeepSeek** (initial v1 synthesis). Stratum addresses the cost and complexity of hosting multiple organizations' applications on managed cloud services. It lets independent organizations share one host while keeping their **ingress paths, credentials and data tier separated**, and without port collisions.
 
 ---
 
@@ -344,8 +347,12 @@ develop/SGPT/
 
 ## 9. Author & Ownership
 
-* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
-* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT)
+* **Commercial Brand & Distributor:** Isora Cloud Group
+* **Profiles & Social:** [GitHub: @sandra-puerto](https://github.com/sandra-puerto) · [LinkedIn: Sandra Gabriela Puerto Torres](https://www.linkedin.com/in/sandra-puerto/) · [sandrapuerto.com](https://sandrapuerto.com)
+* **AI Implementation & Engineering:**
+  * **Google Antigravity AI:** Lead agentic pair programming, multi-tenant isolation, architectural evolution and security hardening.
+  * **DeepSeek:** Initial foundational synthesis and v1 prototype engineering.
 * **Approach:** *Systems should be financially viable, structurally separated and resilient, without requiring oversized cloud budgets.*
 * **Intended use cases:** self-hosted platforms for small organizations, agencies hosting several clients, and managed-service scenarios on private infrastructure.
 * **Stack:** PHP/Laravel, Linux, Docker, Proxmox VE, Cloudflare Tunnel, Nginx
