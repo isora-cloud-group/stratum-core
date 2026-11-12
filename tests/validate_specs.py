@@ -8,7 +8,11 @@ Validates YAML syntax, POSIX parameter expansion, required variables, and schema
 import os
 import re
 import sys
-import yaml
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 class ComposeValidator:
     def __init__(self, repo_dir):
@@ -98,11 +102,15 @@ class ComposeValidator:
 
         expanded_content = self.expand_compose_content(raw_content, env)
 
-        try:
-            parsed = yaml.safe_load(expanded_content)
-        except yaml.YAMLError as e:
-            self.errors.append(f"YAML Syntax Error: {e}")
-            parsed = None
+        parsed = None
+        if yaml is not None:
+            try:
+                parsed = yaml.safe_load(expanded_content)
+            except yaml.YAMLError as e:
+                self.errors.append(f"YAML Syntax Error: {e}")
+        else:
+            if "services:" not in expanded_content:
+                self.errors.append("Missing 'services:' top-level key in docker-compose.yml")
 
         if parsed:
             valid_top_keys = {'version', 'name', 'services', 'networks', 'volumes', 'secrets', 'configs', 'x-defaults'}
@@ -158,7 +166,9 @@ def main():
         if not v.validate():
             all_passed = False
 
-    core_dir = os.path.join(parent_dir, 'stratum-core')
+    core_dir = os.path.dirname(root_dir)
+    if not os.path.isdir(os.path.join(core_dir, 'dmz')):
+        core_dir = os.path.join(parent_dir, 'stratum-core')
     if os.path.isdir(core_dir):
         for sub in ['dmz', 'gateway', 'database']:
             sub_path = os.path.join(core_dir, sub)

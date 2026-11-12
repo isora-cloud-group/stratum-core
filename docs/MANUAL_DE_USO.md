@@ -129,7 +129,7 @@ POSTGRES_ROOT_PASS=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 24)
 MONGO_ROOT_PASS=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 24)
 
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$POSTGRES_ROOT_PASS|" .env
-sed -i "s|^MONGO_INITDB_ROOT_PASSWORD=.*|MONGO_INITDB_ROOT_PASSWORD=$MONGO_ROOT_PASS|" .env
+sed -i "s|^MONGO_ROOT_PASSWORD=.*|MONGO_ROOT_PASSWORD=$MONGO_ROOT_PASS|" .env
 ```
 
 ### Puesta en Marcha
@@ -167,7 +167,7 @@ docker compose up -d
 ```bash
 docker compose ps
 ```
-El contenedor `stratum-core-gateway` estará conectado a `stratum_dmz` y a la red interna del gateway, listo para recibir tráfico de los túneles Cloudflare de las organizaciones.
+El contenedor `stratum-gateway-npm` estará conectado a `stratum_dmz` y a la red interna del gateway (`stratum_gateway_internal`), listo para recibir tráfico de los túneles Cloudflare de las organizaciones.
 
 ---
 
@@ -197,11 +197,11 @@ docker port stratum-database-mongodb
 
 ### Respaldo Determinista con Stratum-CLI
 ```bash
-# Respaldar todos los esquemas de PostgreSQL de un inquilino
-stratum backup create isora --engine postgres
+# Respaldar la base de datos de PostgreSQL de un servicio de un inquilino
+stratum backup isora portal --engine postgres
 
-# Respaldar la base de datos documental de MongoDB de un inquilino
-stratum backup create isora --engine mongo
+# Respaldar la base de datos documental de MongoDB de un servicio de un inquilino
+stratum backup isora overleaf --engine mongo
 ```
 
 Los respaldos se almacenan cifrados o comprimidos con marca de tiempo en la ruta configurada (por defecto `stratum-backups/`).

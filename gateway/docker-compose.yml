@@ -32,7 +32,7 @@ services:
   # --------------------------------------------------------------------------
   npm:
     <<: *defaults
-    image: jc21/nginx-proxy-manager:latest
+    image: ${NPM_IMAGE:-jc21/nginx-proxy-manager:latest}
     container_name: stratum-gateway-npm
 
     ports:
@@ -95,7 +95,7 @@ services:
 networks:
   # Internal bridge network where sovereign tenant tunnels attach to deliver traffic to NPM
   gateway_internal:
-    name: stratum_gateway_internal
+    name: ${STRATUM_GATEWAY_NETWORK:-stratum_gateway_internal}
     driver: bridge
 
   # Shared DMZ network where NPM forwards traffic to tenant boundary proxies

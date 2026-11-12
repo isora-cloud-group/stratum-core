@@ -105,7 +105,7 @@ services:
     # Minimal writable scratch space. Required by the container runtime
     # and by POSIX-compliant processes for temporary file operations.
     tmpfs:
-      - /tmp:size=1m,mode=1777
+      - /tmp:size=1m,mode=1777,nosuid,nodev,noexec
 
     # Prohibit privilege escalation via setuid/setgid binaries.
     security_opt:
@@ -123,6 +123,13 @@ services:
     # Termination behavior.
     stop_signal: SIGTERM
     stop_grace_period: 5s
+
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "exit 0"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 2s
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"

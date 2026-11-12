@@ -1,0 +1,173 @@
+name: Continuous Integration & Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # --------------------------------------------------------------------------
+  # 1. Compose Specification & Required Variable Validation
+  # --------------------------------------------------------------------------
+  validate-compose:
+    name: Docker Compose & Variable Enforcement Validation
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Run Pure-Python Specification Validator
+        run: |
+          PY_BIN=$(command -v python3 || command -v python)
+          "$PY_BIN" tests/validate_specs.py
+
+      - name: Validate dmz/docker-compose.yml
+        run: |
+          cd dmz
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+          rm -f .env.ci
+
+      - name: Validate gateway/docker-compose.yml
+        run: |
+          cd gateway
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+          rm -f .env.ci
+
+      - name: Validate database/docker-compose.yml & Mandatory Credentials
+        run: |
+          cd database
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+
+          # Verify empty POSTGRES_PASSWORD fails validation
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: database compose succeeded when POSTGRES_PASSWORD was empty!"
+            rm -f .env.ci
+            exit 1
+          fi
+
+          # Verify empty MONGO_ROOT_PASSWORD fails validation
+          cp .env.example .env.ci
+          sed -i 's/^MONGO_ROOT_PASSWORD=.*/MONGO_ROOT_PASSWORD=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: database compose succeeded when MONGO_ROOT_PASSWORD was empty!"
+            rm -f .env.ci
+            exit 1
+          fi
+          rm -f .env.ci
+
+  # --------------------------------------------------------------------------
+  # 2. Security & Architectural Invariants Audit
+  # --------------------------------------------------------------------------
+  security-audit:
+    name: Security & Architectural Invariants Audit
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify No Secrets Tracked in Git
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|\.key$|\.secret$|\.pem$'; then
+            echo "Error: Sensitive secret files tracked in Git!"
+            exit 1
+          fi
+
+      - name: Verify Zero Host Ports on DMZ and Database Tiers
+        run: |
+          if grep -E '^\s*ports:' dmz/docker-compose.yml database/docker-compose.yml; then
+            echo "Error: Host ports directive found in dmz or database tier!"
+            exit 1
+          fi
+
+      - name: Verify Blind Internal Data Network (internal: true)
+        run: |
+          grep -q 'internal: true' database/docker-compose.yml || {
+            echo "Error: database_internal network is missing 'internal: true'!"
+            exit 1
+          }
+
+      - name: Verify Capability Dropping & Privilege Escalation Block
+        run: |
+          for file in dmz/docker-compose.yml gateway/docker-compose.yml database/docker-compose.yml; do
+            grep -q 'cap_drop:' "$file" && grep -q -- '- ALL' "$file" || {
+              echo "Error: cap_drop: [ALL] missing in $file!"
+              exit 1
+            }
+            grep -q 'no-new-privileges:true' "$file" || {
+              echo "Error: no-new-privileges:true missing in $file!"
+              exit 1
+            }
+          done
+
+      - name: Verify Layer 4 Stream Proxy Configuration Syntax
+        run: |
+          docker run --rm \
+            -v "$PWD/database/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            nginx:latest nginx -t
+
+  # --------------------------------------------------------------------------
+  # 3. Isolated Runtime Smoke Test (Safe for Shared Self-Hosted Host)
+  # --------------------------------------------------------------------------
+  docker-smoke-test:
+    name: Isolated DMZ & Boundary Proxy Smoke Test
+    runs-on: ${{ vars.CI_RUNNER || 'self-hosted' }}
+    needs: [validate-compose, security-audit]
+    env:
+      SMOKE_ID: ci-${{ github.run_id }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Test Isolated DMZ Network Anchor & L4 Boundary Proxy Health
+        run: |
+          DMZ_NET="stratum_dmz_${SMOKE_ID}"
+          DB_INT_NET="stratum_db_int_${SMOKE_ID}"
+          ANCHOR_NAME="stratum-dmz-anchor-${SMOKE_ID}"
+          PROXY_NAME="stratum-db-nginx-${SMOKE_ID}"
+
+          docker network create "$DMZ_NET"
+          docker network create --internal "$DB_INT_NET"
+
+          # 1. Verify air-gapped internal flag on database network
+          IS_INTERNAL=$(docker network inspect "$DB_INT_NET" --format '{{.Internal}}')
+          [ "$IS_INTERNAL" = "true" ] || { echo "Network $DB_INT_NET is not internal!"; exit 1; }
+
+          # 2. Launch hardened L4 TCP Stream Boundary Proxy exactly as specified
+          docker run -d \
+            --name "$PROXY_NAME" \
+            --network "$DB_INT_NET" \
+            --read-only \
+            --user "101:101" \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs "/var/cache/nginx:size=64m,mode=0777,uid=101,gid=101,nosuid,nodev,noexec" \
+            --tmpfs "/var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec" \
+            --tmpfs "/tmp:size=16m,mode=1777,nosuid,nodev,noexec" \
+            -v "$PWD/database/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
+            --entrypoint nginx \
+            nginx:latest -g "daemon off;"
+
+          docker network connect "$DMZ_NET" "$PROXY_NAME"
+          sleep 3
+
+          # 3. Verify HTTP health probe on port 8080 inside L4 Boundary Proxy
+          HEALTH=$(docker exec "$PROXY_NAME" curl -fsS http://127.0.0.1:8080/healthz)
+          [ "$HEALTH" = "ok" ] || { echo "Boundary proxy healthz failed: $HEALTH"; exit 1; }
+          echo "L4 Boundary Proxy healthz verified: $HEALTH"
+
+      - name: Cleanup Isolated Smoke Resources
+        if: always()
+        run: |
+          docker rm -f "stratum-db-nginx-${SMOKE_ID}" 2>/dev/null || true
+          docker network rm "stratum_dmz_${SMOKE_ID}" "stratum_db_int_${SMOKE_ID}" 2>/dev/null || true
