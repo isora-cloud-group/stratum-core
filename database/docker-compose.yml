@@ -63,7 +63,7 @@ services:
     environment:
       TZ: ${TZ:-America/Bogota}
       POSTGRES_USER: ${POSTGRES_USER:-stratum_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: ${POSTGRES_DB:-stratum_db}
       PGDATA: /var/lib/postgresql/data/pgdata
 
@@ -77,7 +77,7 @@ services:
 
     tmpfs:
       - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
-      - /var/run/postgresql:size=16m,mode=0775,uid=70,gid=70,nosuid,nodev,noexec
+      - /var/run/postgresql:size=16m,mode=1777,nosuid,nodev,noexec
 
     security_opt:
       - no-new-privileges:true
@@ -127,6 +127,17 @@ services:
       - database_internal
     volumes:
       - mongodb_config:/data/configdb
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    pids_limit: 50
+    mem_limit: 128m
+    memswap_limit: 128m
     command:
       - "bash"
       - "-c"
@@ -137,6 +148,8 @@ services:
           chmod 400 /data/configdb/mongo-keyfile
           echo "mongo-keyfile generado con permisos 400 para UID 999."
         else
+          chown 999:999 /data/configdb/mongo-keyfile
+          chmod 400 /data/configdb/mongo-keyfile
           echo "mongo-keyfile ya existe en el volumen persistente."
         fi
     labels:
@@ -168,8 +181,8 @@ services:
     environment:
       TZ: ${TZ:-America/Bogota}
       GLIBC_TUNABLES: "glibc.pthread.rseq=1"
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-stratum_admin}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
 
     volumes:
       - mongodb_data:/data/db
@@ -215,7 +228,7 @@ services:
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --port 27017 --eval 'db.adminCommand({ping:1}).ok' --quiet | grep -q 1"]
+      test: ["CMD-SHELL", "mongosh --host $$(hostname) --port 27017 --eval 'db.adminCommand({ping:1}).ok' --quiet | grep -q 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -230,38 +243,55 @@ services:
     restart: "no"
     networks:
       - database_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 50
+    mem_limit: 128m
+    memswap_limit: 128m
     depends_on:
       mongodb:
         condition: service_healthy
+      nginx-database:
+        condition: service_healthy
     environment:
-      MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME}
-      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+      MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-stratum_admin}
+      MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
     command:
       - "bash"
       - "-c"
       - |
-        mongosh --host stratum-database-mongodb:27017 -u "$$MONGO_ROOT_USERNAME" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --eval '
-          try {
-            var status = rs.status();
-            if (status.ok === 1) {
-              var cfg = rs.conf();
-              if (cfg.members[0].host !== "stratum-database-nginx:27017") {
-                cfg.members[0].host = "stratum-database-nginx:27017";
-                rs.reconfig(cfg, {force: true});
-                print("ReplicaSet reconfigurado exitosamente hacia stratum-database-nginx:27017");
-              } else {
-                print("ReplicaSet ya esta configurado con stratum-database-nginx:27017");
+        for attempt in $$(seq 1 15); do
+          if mongosh --host stratum-database-mongodb:27017 -u "$$MONGO_ROOT_USERNAME" -p "$$MONGO_ROOT_PASSWORD" --authenticationDatabase admin --eval '
+            try {
+              var status = rs.status();
+              if (status.ok === 1) {
+                var cfg = rs.conf();
+                if (cfg.members[0].host !== "stratum-database-nginx:27017") {
+                  cfg.members[0].host = "stratum-database-nginx:27017";
+                  rs.reconfig(cfg, {force: true});
+                  print("ReplicaSet reconfigurado exitosamente hacia stratum-database-nginx:27017");
+                } else {
+                  print("ReplicaSet ya esta configurado con stratum-database-nginx:27017");
+                }
               }
+            } catch (e) {
+              print("Inicializando ReplicaSet rs0 por primera vez...");
+              var res = rs.initiate({
+                _id: "rs0",
+                members: [{ _id: 0, host: "stratum-database-nginx:27017" }]
+              });
+              if (res.ok !== 1) { throw new Error("rs.initiate failed: " + EJSON.stringify(res)); }
+              print("ReplicaSet rs0 inicializado exitosamente.");
             }
-          } catch (e) {
-            print("Inicializando ReplicaSet rs0 por primera vez...");
-            rs.initiate({
-              _id: "rs0",
-              members: [{ _id: 0, host: "stratum-database-nginx:27017" }]
-            });
-            print("ReplicaSet rs0 inicializado exitosamente.");
-          }
-        '
+          '; then
+            exit 0
+          fi
+          echo "Intento $$attempt/15: esperando disponibilidad del motor MongoDB..."
+          sleep 2
+        done
+        exit 1
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
@@ -278,7 +308,7 @@ services:
   # --------------------------------------------------------------------------
   nginx-database:
     <<: *defaults
-    image: ${NGINX_IMAGE:-nginx:alpine}
+    image: ${NGINX_IMAGE:-nginx:latest}
     container_name: stratum-database-nginx
     init: true
 
