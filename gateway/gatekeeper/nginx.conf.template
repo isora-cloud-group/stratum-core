@@ -84,7 +84,6 @@ http {
 
         location / {
             if ($stratum_upstream_host = "") {
-                default_type application/json;
                 return 400 '{"status":"error","code":400,"message":"Forbidden or invalid X-Stratum-Upstream (must match ^app-[a-z0-9-]+)"}';
             }
             if ($stratum_upstream_port = "invalid") {
