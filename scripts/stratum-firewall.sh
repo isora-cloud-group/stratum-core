@@ -23,6 +23,7 @@ ACTION="${1:-apply}"
 
 STRATUM_EGRESS_SUBNET="${STRATUM_EGRESS_SUBNET:-172.30.10.0/24}"
 STRATUM_OUTBOUND_SUBNET="${STRATUM_OUTBOUND_SUBNET:-172.30.20.0/24}"
+STRATUM_NPM_ADMIN_SUBNET="${STRATUM_NPM_ADMIN_SUBNET:-172.30.13.0/24}"
 STRATUM_EGRESS_DNS_SERVERS="${STRATUM_EGRESS_DNS_SERVERS:-1.1.1.1 1.0.0.1}"
 STRATUM_OUTBOUND_DNS_SERVERS="${STRATUM_OUTBOUND_DNS_SERVERS:-1.1.1.1 1.0.0.1}"
 # Cloudflare Tunnel Edge published anycast IPv4 ranges for port 7844
@@ -146,6 +147,12 @@ apply_rules() {
     iptables -A STRATUM-OUTBOUND -j DROP
     attach_jump_v4 "$STRATUM_OUTBOUND_SUBNET" "STRATUM-OUTBOUND"
 
+    # 2b. STRATUM-NPM-ADMIN (dedicated non-internal admin-bind bridge for loopback/Tailscale :81)
+    ensure_chain_v4 "STRATUM-NPM-ADMIN"
+    iptables -A STRATUM-NPM-ADMIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    iptables -A STRATUM-NPM-ADMIN -j DROP
+    attach_jump_v4 "$STRATUM_NPM_ADMIN_SUBNET" "STRATUM-NPM-ADMIN"
+
     # 3. IPv6 equivalent safeguards (default disabled; mirror rules if ip6tables available)
     if command -v ip6tables >/dev/null 2>&1; then
         ip6tables -N DOCKER-USER 2>/dev/null || true
@@ -190,6 +197,20 @@ verify_rules() {
         failed=1
     fi
 
+    if iptables -C DOCKER-USER -s "$STRATUM_NPM_ADMIN_SUBNET" -j STRATUM-NPM-ADMIN >/dev/null 2>&1; then
+        echo "[PASS] DOCKER-USER -> STRATUM-NPM-ADMIN active for ${STRATUM_NPM_ADMIN_SUBNET}."
+    else
+        echo "[FAIL] DOCKER-USER missing jump to STRATUM-NPM-ADMIN for ${STRATUM_NPM_ADMIN_SUBNET}."
+        failed=1
+    fi
+
+    if iptables -L "STRATUM-NPM-ADMIN" -n 2>/dev/null | grep -q "DROP"; then
+        echo "[PASS] Chain STRATUM-NPM-ADMIN blocks outbound initiation and ends in DROP."
+    else
+        echo "[FAIL] Chain STRATUM-NPM-ADMIN incomplete or missing DROP rule."
+        failed=1
+    fi
+
     for chain in STRATUM-EGRESS STRATUM-OUTBOUND; do
         if iptables -L "$chain" -n 2>/dev/null | grep -q "169.254.0.0/16" && \
            iptables -L "$chain" -n 2>/dev/null | grep -q "DROP" && \
@@ -212,10 +233,15 @@ uninstall_rules() {
     while iptables -C DOCKER-USER -s "$STRATUM_OUTBOUND_SUBNET" -j STRATUM-OUTBOUND >/dev/null 2>&1; do
         iptables -D DOCKER-USER -s "$STRATUM_OUTBOUND_SUBNET" -j STRATUM-OUTBOUND
     done
+    while iptables -C DOCKER-USER -s "$STRATUM_NPM_ADMIN_SUBNET" -j STRATUM-NPM-ADMIN >/dev/null 2>&1; do
+        iptables -D DOCKER-USER -s "$STRATUM_NPM_ADMIN_SUBNET" -j STRATUM-NPM-ADMIN
+    done
     iptables -F STRATUM-EGRESS 2>/dev/null || true
     iptables -X STRATUM-EGRESS 2>/dev/null || true
     iptables -F STRATUM-OUTBOUND 2>/dev/null || true
     iptables -X STRATUM-OUTBOUND 2>/dev/null || true
+    iptables -F STRATUM-NPM-ADMIN 2>/dev/null || true
+    iptables -X STRATUM-NPM-ADMIN 2>/dev/null || true
     echo "[+] Removed Stratum DOCKER-USER rules and chains."
 }
 

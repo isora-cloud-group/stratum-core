@@ -15,3 +15,6 @@
 services:
   npm:
     ports: !reset []
+    networks: !override
+      - gateway_internal
+      - stratum_dmz
