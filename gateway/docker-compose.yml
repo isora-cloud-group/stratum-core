@@ -99,6 +99,11 @@ services:
     image: ${NPM_IMAGE:-jc21/nginx-proxy-manager}:${NPM_VERSION:-2.12.3}
     container_name: stratum-gateway-npm
 
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "mkdir -p /data/nginx/custom && cp -f /etc/stratum/http_top.conf /data/nginx/custom/http_top.conf && chmod 0644 /data/nginx/custom/http_top.conf && exec /init"
+
     ports:
       - "${NPM_ADMIN_BIND:-127.0.0.1}:${NPM_ADMIN_PORT:-81}:81"
 
@@ -109,11 +114,12 @@ services:
     volumes:
       - npm_data:/data
       - npm_letsencrypt:/etc/letsencrypt
-      - ./npm/custom/http_top.conf:/data/nginx/custom/http_top.conf:ro
+      - ./npm/custom/http_top.conf:/etc/stratum/http_top.conf:ro
 
     networks:
       - gateway_internal
       - stratum_dmz
+      - npm_admin_bind
 
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -263,6 +269,21 @@ networks:
     ipam:
       config:
         - subnet: ${STRATUM_APPLICATIONS_SUBNET:-172.30.12.0/24}
+
+  # Dedicated non-internal admin-bind bridge ONLY for NPM (:81 loopback/Tailscale).
+  # Docker >= 26/29 ignores host port bindings on containers attached exclusively to
+  # `internal: true` networks. `enable_icc=false` and `enable_ip_masquerade=false`
+  # prevent lateral movement and host NAT egress; dropped in docker-compose.tunnel-admin.yml.
+  npm_admin_bind:
+    name: ${STRATUM_NPM_ADMIN_NETWORK:-stratum_npm_admin_local}
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config:
+        - subnet: ${STRATUM_NPM_ADMIN_SUBNET:-172.30.13.0/24}
 
 volumes:
   npm_data:

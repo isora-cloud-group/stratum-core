@@ -22,7 +22,7 @@ We replace the ambiguous phrase **"Zero Host Ports"** with **"Zero Public Ports"
 
 * **Hard Prohibition (`0.0.0.0` / `::` / public interfaces):** No container in any Stratum repository or profile may publish a port on `0.0.0.0`, `::`, or any public NIC.
 * **Strict Auditable Exceptions (Validated by `stratum doctor`):**
-  1. **NPM Admin Panel (`unique-org` only):** Bound via `${NPM_ADMIN_BIND:-127.0.0.1}:${NPM_ADMIN_PORT:-81}:81`. `stratum doctor` enforces that `NPM_ADMIN_BIND` resolves strictly within `127.0.0.0/8`, `::1`, or Tailscale CGNAT `100.64.0.0/10`. Alternatively, operators may omit host binding completely using `gateway/docker-compose.tunnel-admin.yml` behind Cloudflare Access/WARP.
+  1. **NPM Admin Panel (`unique-org` only):** Bound via `${NPM_ADMIN_BIND:-127.0.0.1}:${NPM_ADMIN_PORT:-81}:81`. Because Docker Engine ignores published host ports when a container attaches solely to `internal: true` networks, NPM additionally joins a dedicated isolated bridge (`stratum_npm_admin_local`, `enable_icc=false`, `enable_ip_masquerade=false`, firewalled via `STRATUM-NPM-ADMIN` `DROP` chain). `stratum doctor` enforces that `NPM_ADMIN_BIND` resolves strictly within `127.0.0.0/8`, `::1`, or Tailscale CGNAT `100.64.0.0/10` and audits `stratum_npm_admin_local`. Alternatively, operators may omit both host binding and `stratum_npm_admin_local` using `gateway/docker-compose.tunnel-admin.yml` behind Cloudflare Access/WARP.
   2. **`standalone` Development Profile:** May optionally bind `127.0.0.1:${APP_LOCAL_PORT}:${APP_PORT}` strictly on loopback.
 
 ---
