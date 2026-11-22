@@ -1,0 +1,17 @@
+# ============================================================================
+# STRATUM-CORE — Gateway Tunnel-Only Admin Override
+# Repository: stratum-core
+# Isolation by design, not by discipline.
+# ============================================================================
+# Optional Compose override eliminating even the localhost/Tailscale host port
+# on NPM (:81). Intended for environments where administrators reach NPM UI
+# exclusively through Cloudflare Zero Trust (Cloudflare Access / WARP) over
+# `gateway_internal` (routing `npm.internal` -> `http://stratum-gateway-npm:81`).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.tunnel-admin.yml --profile unique-org up -d
+# ============================================================================
+
+services:
+  npm:
+    ports: !reset []
