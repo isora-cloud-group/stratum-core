@@ -54,14 +54,14 @@ http {
     # Strict whitelist: ONLY service aliases matching `^app-[a-z0-9][a-z0-9-]{0,48}$`
     map $http_x_stratum_upstream $stratum_upstream_host {
         default "";
-        ~^app-([a-z0-9][a-z0-9-]{0,48})$ "app-$1";
+        "~^app-([a-z0-9][a-z0-9-]{0,48})$" "app-$1";
     }
 
     # Strict port whitelist (defaults to 80 if omitted; blocks 22, 81, 5432, 6379, 27017, etc.)
     map $http_x_stratum_port $stratum_upstream_port {
         default "invalid";
         ""      "80";
-        ~^(80|3000|7867|8000|8080)$ "$1";
+        "~^(80|3000|7867|8000|8080)$" "$1";
     }
 
     map $http_upgrade $connection_upgrade {
