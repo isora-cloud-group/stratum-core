@@ -90,7 +90,7 @@ http {
                 return 400 '{"status":"error","code":400,"message":"Forbidden X-Stratum-Port"}';
             }
 
-            set $stratum_target "${stratum_upstream_host}:${stratum_upstream_port}";
+            set $stratum_target "$stratum_upstream_host:$stratum_upstream_port";
             proxy_pass http://$stratum_target;
             proxy_http_version 1.1;
 
