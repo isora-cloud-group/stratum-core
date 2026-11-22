@@ -5,13 +5,13 @@
 # ============================================================================
 #
 # Component ......... gateway
-# Function .......... Unique-Org ingress multiplexer & dynamic applications gatekeeper.
+# Function .......... Unique-Org external edge ingress (`cloudflared` + `NPM`).
 #                     In multi-org mode, organizations deploy sovereign tunnels directly
 #                     in stratum-org (zero shared NPM). In unique-org mode (--profile
-#                     unique-org), this stack deploys:
+#                     unique-org), this stack deploys ONLY the edge tier:
 #                       1. cloudflared      (egress <-> gateway_internal)
-#                       2. npm              (gateway_internal <-> stratum_dmz)
-#                       3. apps-gatekeeper  (stratum_dmz <-> stratum_applications)
+#                       2. npm              (gateway_internal <-> stratum_dmz + npm_admin_bind)
+#                     The applications network & dynamic gatekeeper live in `../applications/`.
 # Artifact .......... docker-compose.yml
 # Revision .......... 3.0.0
 # Status ............ Production
@@ -167,81 +167,6 @@ services:
       retries: 3
       start_period: 30s
 
-  # --------------------------------------------------------------------------
-  # 3. Dynamic Unique-Org Gatekeeper (L7 Whitelist HTTP + L4 DB Stream Forwarder)
-  # Dual-homed exclusively between stratum_dmz (internal:true) and
-  # stratum_applications (internal:true). Zero internet egress.
-  # --------------------------------------------------------------------------
-  apps-gatekeeper:
-    <<: *defaults
-    image: ${NGINX_IMAGE:-nginx}:${NGINX_VERSION:-1.28-alpine}
-    container_name: stratum-apps-gatekeeper
-    init: true
-    user: "101:101"
-    read_only: true
-
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        envsubst '$$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'
-
-    environment:
-      TZ: ${TZ:-America/Bogota}
-      STRATUM_DMZ_SUBNET: ${STRATUM_DMZ_SUBNET:-172.16.0.0/24}
-
-    volumes:
-      - ./gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
-
-    tmpfs:
-      - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
-      - /var/cache/nginx:size=64m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec
-      - /var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec
-
-    networks:
-      stratum_dmz:
-      stratum_applications:
-        aliases:
-          - stratum-apps-gatekeeper
-          - gatekeeper
-          - stratum-database-nginx
-          - db-gateway
-
-    security_opt:
-      - no-new-privileges:true
-
-    cap_drop:
-      - ALL
-
-    pids_limit: 100
-    mem_limit: 128m
-    memswap_limit: 128m
-
-    stop_signal: SIGTERM
-    stop_grace_period: 10s
-
-    profiles:
-      - unique-org
-
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/healthz >/dev/null || wget -qO- http://127.0.0.1:8081/healthz >/dev/null || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-
-    labels:
-      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
-      org.opencontainers.image.vendor: "Isora Cloud Group"
-      com.isora.website: "https://stratum.isora.com.co"
-      com.isora.security: "security@isora.com.co"
-      com.stratum-core.repository: "stratum-core"
-      com.stratum-core.component: "gateway"
-      com.stratum-core.role: "apps-gatekeeper"
-      com.stratum-core.scenario: "unique-org"
-      com.stratum-core.revision: "3.0.0"
-      com.stratum-core.slogan: "Isolation by design, not by discipline."
-
 networks:
   # NAT egress network provisioned by scripts/init-core-networks.sh (enable_icc=false)
   egress:
@@ -259,16 +184,6 @@ networks:
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
     external: true
-
-  # Isolated unique-org applications network provisioned ONLY here (internal: true)
-  stratum_applications:
-    name: ${STRATUM_APPLICATIONS_NETWORK:-stratum_applications}
-    driver: bridge
-    internal: true
-    enable_ipv6: false
-    ipam:
-      config:
-        - subnet: ${STRATUM_APPLICATIONS_SUBNET:-172.30.12.0/24}
 
   # Dedicated non-internal admin-bind bridge ONLY for NPM (:81 loopback/Tailscale).
   # Docker >= 26/29 ignores host port bindings on containers attached exclusively to

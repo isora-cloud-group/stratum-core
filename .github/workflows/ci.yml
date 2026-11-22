@@ -64,6 +64,14 @@ jobs:
           docker compose --env-file .env.ci -f docker-compose.yml -f docker-compose.tunnel-admin.yml --profile unique-org config --quiet
           rm -f .env.ci
 
+      - name: Validate applications/docker-compose.yml (unique-org)
+        run: |
+          cd applications
+          cp .env.example .env.ci
+          docker compose --env-file .env.ci config --quiet
+          docker compose --env-file .env.ci --profile unique-org config --quiet
+          rm -f .env.ci
+
       - name: Validate database/docker-compose.yml & Mandatory Credentials
         run: |
           cd database
@@ -102,12 +110,12 @@ jobs:
 
       - name: Verify Zero Public Ports (0.0.0.0 prohibited)
         run: |
-          if grep -rnE '^\s*-\s*["'\'']?0\.0\.0\.0:' dmz/ gateway/ database/; then
+          if grep -rnE '^\s*-\s*["'\'']?0\.0\.0\.0:' dmz/ gateway/ database/ applications/; then
             echo "Error: Public 0.0.0.0 port binding detected!"
             exit 1
           fi
-          if grep -E '^\s*ports:' dmz/docker-compose.yml database/docker-compose.yml; then
-            echo "Error: Host ports directive found in dmz or database tier!"
+          if grep -E '^\s*ports:' dmz/docker-compose.yml database/docker-compose.yml applications/docker-compose.yml; then
+            echo "Error: Host ports directive found in dmz, database, or applications tier!"
             exit 1
           fi
 
@@ -116,10 +124,11 @@ jobs:
           grep -q 'internal: true' dmz/docker-compose.yml
           grep -q 'internal: true' database/docker-compose.yml
           grep -q 'internal: true' gateway/docker-compose.yml
+          grep -q 'internal: true' applications/docker-compose.yml
 
       - name: Verify Capability Dropping & Privilege Escalation Block
         run: |
-          for file in dmz/docker-compose.yml gateway/docker-compose.yml database/docker-compose.yml; do
+          for file in dmz/docker-compose.yml gateway/docker-compose.yml database/docker-compose.yml applications/docker-compose.yml; do
             grep -q 'cap_drop:' "$file"
             grep -q -- '- ALL' "$file"
             grep -q 'no-new-privileges:true' "$file"
@@ -133,7 +142,7 @@ jobs:
 
           docker run --rm \
             -e STRATUM_DMZ_SUBNET=172.16.0.0/24 \
-            -v "$PWD/gateway/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            -v "$PWD/applications/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             nginx:1.28-alpine sh -c "envsubst '\$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf"
 
       - name: Vulnerability Scan on Core Images (Trivy)
@@ -185,7 +194,7 @@ jobs:
             --tmpfs "/var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec" \
             --tmpfs "/tmp:size=16m,mode=1777,nosuid,nodev,noexec" \
             -e STRATUM_DMZ_SUBNET=172.28.10.0/24 \
-            -v "$PWD/gateway/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            -v "$PWD/applications/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             --entrypoint /bin/sh \
             nginx:1.28-alpine -c "envsubst '\$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"
           docker network connect "$APPS_NET" "$GK_NAME"

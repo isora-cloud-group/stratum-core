@@ -45,7 +45,7 @@ Stratum-Core addresses them through **Linux kernel network namespaces, `DOCKER-U
 
 * **Self-managed, lower recurring cost:** operate multi-organization hosting (`multi-org` / `multi-org-dedicated`), single-organization multi-app hosting (`unique-org` / `unique-org-dedicated`), or local development (`standalone`) from one unified architecture.
 * **Zero Public Ports (`0.0.0.0` prohibited):** all external traffic arrives via authenticated outbound Cloudflare Tunnels (`stratum_egress` with `enable_icc=false` and `DOCKER-USER` filtering). Only two controlled, audited exceptions exist (ADR-0007): NPM admin (`NPM_ADMIN_BIND` restricted to loopback `127.0.0.1`/`::1`, Tailscale CGNAT `100.64.0.0/10`, or omitted via `gateway/docker-compose.tunnel-admin.yml`), and `standalone` dev mode on `127.0.0.1`.
-* **No cross-org NPM blast radius:** in `multi-org` modes, each `stratum-org` deploys its own `cloudflared` inside `stratum_${TENANT_ORG}_ingress` directly in front of its org router. Shared NPM + dynamic `stratum-apps-gatekeeper` live exclusively under `gateway/ --profile unique-org` (ADR-0006).
+* **No cross-org NPM blast radius:** in `multi-org` modes, each `stratum-org` deploys its own `cloudflared` inside `stratum_${TENANT_ORG}_ingress` directly in front of its org router. Shared NPM lives in `gateway/ --profile unique-org` and the dynamic `stratum-apps-gatekeeper` + `stratum_applications` network live in `applications/ --profile unique-org` (ADR-0006).
 * **Boundary client pattern & Valkey:** PostgreSQL 16 (`scram-sha-256`) and MongoDB 8.0 reside inside `stratum_database_internal` (`internal: true`) mediated exclusively by the L4 TCP proxy `stratum-database-nginx` (`stratum-database-core`). Sovereign in-memory caches use **Valkey 8.1** (`valkey/valkey:8.1-alpine`, BSD-3-Clause, ADR-0005).
 
 > **Dependency note:** the pattern runs on any Linux Docker host supporting network namespaces and netfilter `DOCKER-USER`; production ingress depends on Cloudflare Zero Trust Tunnels. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream container licenses (including SSPL v1 / AGPL-3.0 commercial review notices).
@@ -117,13 +117,14 @@ graph TB
 
 ## 3. Components
 
-Stratum-Core splits into kernel network automation, DMZ anchor, mono-org gateway, and isolated database persistence:
+Stratum-Core splits into kernel network automation, DMZ anchor, mono-org gateway edge, mono-org applications boundary, and isolated database persistence:
 
 | Component | Revision | Responsibility | Network(s) | Isolation |
 | :--- | :--- | :--- | :--- | :--- |
 | [`scripts/`](scripts/) | `3.0.0` | Network bootstrap (`init-core-networks.sh`), `DOCKER-USER` firewall (`stratum-firewall.sh` + systemd), and `verify-isolation.sh` | `stratum_egress`, `stratum_outbound` (opt.) | `enable_icc=false`, IPv4/IPv6 `DOCKER-USER` deny-by-default |
 | [`dmz/`](dmz/) | `2.0.0` | Blind DMZ provisioning & sentinel anchor | `stratum_dmz` | `internal: true`, IPv6 disabled, UID `65534` |
-| [`gateway/`](gateway/) | `3.0.0` | **Mono-org (`--profile unique-org`)** stack: `cloudflared`, `NPM`, `stratum-apps-gatekeeper`, `http_top.conf` | `stratum_egress`, `stratum_gateway_internal`, `stratum_dmz`, `stratum_applications` | Strict whitelist `^app-[a-z0-9-]+$`, `allow DMZ` (:8080), Zero Public Ports |
+| [`gateway/`](gateway/) | `3.0.0` | **Mono-org (`--profile unique-org`) edge:** `cloudflared`, `NPM`, `http_top.conf` | `stratum_egress`, `stratum_gateway_internal`, `stratum_dmz`, `stratum_npm_admin_local` | `gateway_internal` `internal: true` (2 members), Zero Public Ports |
+| [`applications/`](applications/) | `3.0.0` | **Mono-org (`--profile unique-org`) apps boundary:** `stratum-apps-gatekeeper` & `stratum_applications` | `stratum_dmz`, `stratum_applications` | Strict whitelist `^app-[a-z0-9-]+$`, `allow DMZ` (:8080), `internal: true` |
 | [`database/`](database/) | `2.1.0` | `postgres:16-alpine` (`scram-sha-256`), `mongo:8.0` (`rs0`), & L4 proxy (`stratum-database-nginx`) | `stratum_database_internal` + `stratum_dmz` | `internal: true`, IPv6 disabled, `cap_drop: ALL` on L4 proxy |
 
 ---

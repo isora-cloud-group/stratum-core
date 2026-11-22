@@ -10,7 +10,7 @@
 2. **Kernel Network Namespaces & Firewall Isolation (`DOCKER-USER`):**
    - `stratum_dmz`, `stratum_database_internal` (`blind`), `stratum_gateway_internal`, and `stratum_applications` MUST enforce `internal: true` strictly in their owning compose definition (never alongside `external: true`).
    - `stratum_egress` (`cloudflared` only) and optional `stratum_outbound` (justified web workloads only) enforce `enable_icc: "false"` and `scripts/stratum-firewall.sh` (`DOCKER-USER`).
-3. **Explicit Compose Profiles & Five Scenarios:** Every scenario-specific service declares `profiles:`. `gateway/` activates `cloudflared`, `npm`, and `apps-gatekeeper` solely under `--profile unique-org` (multi-org uses direct per-org tunnels in `stratum-org`).
+3. **Explicit Compose Profiles & Five Scenarios:** Every scenario-specific service declares `profiles:`. `gateway/` activates `cloudflared` and `npm` solely under `--profile unique-org`, and `applications/` activates `stratum-apps-gatekeeper` + `stratum_applications` under `--profile unique-org` (multi-org uses direct per-org tunnels in `stratum-org`).
 4. **L4 Boundary Client:** Databases (`postgres:16-alpine` with `scram-sha-256`, `mongo:8.0`) are never attached to `stratum_dmz` or `stratum_applications`. Access is mediated solely by `stratum-database-nginx` (`stratum-database-core` alias in DMZ). Sovereign caches across the suite use `valkey/valkey:8.1-alpine` (BSD-3-Clause) with ACL hardening (ADR-0005).
 5. **Container Hardening Baseline:**
    - `read_only: true` on root filesystem where supported (with volatile paths on `tmpfs`).
@@ -20,7 +20,8 @@
 - **`scripts/`**: `init-core-networks.sh` (`stratum_egress` / `stratum_outbound`), `stratum-firewall.sh` (`DOCKER-USER` + systemd), and `verify-isolation.sh`.
 - **`dmz/`**: Defines the blind perimeter bridge `stratum_dmz` (`internal: true`) and `stratum-dmz-anchor`.
 - **`database/`**: Persistence engines (`postgres:16-alpine`, `mongo:8.0`) and Nginx L4 TCP stream reverse proxy (`stratum-database-nginx`).
-- **`gateway/`**: `--profile unique-org` stack: `cloudflared` (`stratum_egress` + `gateway_internal`), `npm`, and dynamic `stratum-apps-gatekeeper` (`stratum_dmz` + `stratum_applications`).
+- **`gateway/`**: `--profile unique-org` edge stack: `cloudflared` (`stratum_egress` + `gateway_internal`) and `npm` (`gateway_internal` + `stratum_dmz` + `npm_admin_bind`).
+- **`applications/`**: `--profile unique-org` applications boundary: dynamic `stratum-apps-gatekeeper` (`stratum_dmz` + `stratum_applications`).
 
 ## Development & Validation Commands
 ```bash
@@ -28,6 +29,7 @@
 cd dmz && docker compose --env-file .env.example config --quiet
 cd ../database && docker compose --env-file .env.example config --quiet
 cd ../gateway && docker compose --env-file .env.example --profile unique-org config --quiet
+cd ../applications && docker compose --env-file .env.example --profile unique-org config --quiet
 ```
 
 ## Attribution & Legal
