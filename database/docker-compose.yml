@@ -56,15 +56,17 @@ services:
   # --------------------------------------------------------------------------
   postgres:
     <<: *defaults
-    image: ${POSTGRES_IMAGE:-postgres:latest}
+    image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
     container_name: stratum-database-postgres
     init: true
+    command: ["postgres", "-c", "password_encryption=scram-sha-256"]
 
     environment:
       TZ: ${TZ:-America/Bogota}
       POSTGRES_USER: ${POSTGRES_USER:-stratum_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
       POSTGRES_DB: ${POSTGRES_DB:-stratum_db}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
       PGDATA: /var/lib/postgresql/data/pgdata
 
     volumes:
@@ -120,9 +122,12 @@ services:
   # 2a. MongoDB Keyfile Bootstrap (Transient Init Container)
   # --------------------------------------------------------------------------
   mongodb-init-keyfile:
-    image: ${MONGO_IMAGE:-mongo:latest}
+    image: ${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}
     container_name: stratum-database-mongodb-init-keyfile
     restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,nosuid,nodev,noexec
     networks:
       - database_internal
     volumes:
@@ -168,7 +173,7 @@ services:
   # --------------------------------------------------------------------------
   mongodb:
     <<: *defaults
-    image: ${MONGO_IMAGE:-mongo:latest}
+    image: ${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}
     container_name: stratum-database-mongodb
     init: true
 
@@ -238,9 +243,12 @@ services:
   # 3. Replica Set Automated Initializer (Transient Bootstrap Container)
   # --------------------------------------------------------------------------
   mongodb-init-replicaset:
-    image: ${MONGO_IMAGE:-mongo:latest}
+    image: ${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}
     container_name: stratum-database-mongodb-init
     restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,nosuid,nodev,noexec
     networks:
       - database_internal
     security_opt:
@@ -256,6 +264,7 @@ services:
       nginx-database:
         condition: service_healthy
     environment:
+      HOME: /tmp
       MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:-stratum_admin}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set in .env}
     command:
@@ -308,7 +317,7 @@ services:
   # --------------------------------------------------------------------------
   nginx-database:
     <<: *defaults
-    image: ${NGINX_IMAGE:-nginx:latest}
+    image: ${NGINX_IMAGE:-nginx}:${NGINX_VERSION:-1.28-alpine}
     container_name: stratum-database-nginx
     init: true
 
@@ -375,6 +384,7 @@ networks:
     name: stratum_database_internal
     driver: bridge
     internal: true
+    enable_ipv6: false
 
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
