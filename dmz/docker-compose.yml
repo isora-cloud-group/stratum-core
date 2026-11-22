@@ -8,36 +8,41 @@
 # Function .......... Provisioning and maintenance of the shared network
 #                     (Demilitarized Zone) for the Stratum platform.
 # Artifact .......... docker-compose.yml
-# Revision .......... 1.0.0
+# Revision .......... 2.0.0
 # Status ............ Production
 #
 # ----------------------------------------------------------------------------
 # 1. OVERVIEW
 # ----------------------------------------------------------------------------
 # This component does not host business services. It exists solely to
-# provision and maintain the shared Docker network `stratum_dmz`, which
-# serves as the point of convergence between the access layer (gateway)
-# and the boundary clients of each Stratum island.
+# provision and maintain the shared Docker network `stratum_dmz`
+# (`internal: true`), which serves as the air-gapped convergence boundary
+# between the access layer (`gateway` / organization routers) and the
+# Layer 4 persistence proxy (`database`).
 #
 # Docker Compose does not permit declaring a network without at least one
 # service attached to it. Therefore, a minimal anchor container is used to
-# keep the network alive. The anchor executes no application logic, exposes
-# no ports, and has no outbound connectivity requirement.
+# keep `stratum_dmz` alive. The anchor executes no application logic,
+# exposes no ports, and has no outbound connectivity (`internal: true`).
+# External egress networks (`stratum_egress` and optional `stratum_outbound`)
+# are provisioned idempotently via `../scripts/init-core-networks.sh` with
+# `enable_icc=false` and zero anchor containers so that egress cardinality
+# remains strictly controlled.
 #
 # ----------------------------------------------------------------------------
 # 2. NETWORK TOPOLOGY
 # ----------------------------------------------------------------------------
-#   stratum_dmz (external)
-#     Shared Demilitarized Zone. Consumed by gateway and database via
-#     `external: true`. No services of this component are attached to
-#     any network other than stratum_dmz.
+#   stratum_dmz (bridge, internal: true, ipv6 disabled)
+#     Shared Demilitarized Zone. Consumed by gateway, stratum-org, and
+#     database via `external: true`. Zero internet egress.
 #
 # ----------------------------------------------------------------------------
 # 3. DEPLOYMENT ORDER
 # ----------------------------------------------------------------------------
-#   1. dmz/        (this component)   -> provisions stratum_dmz
-#   2. gateway/                       -> consumes stratum_dmz
-#   3. database/                      -> consumes stratum_dmz
+#   1. ../scripts/init-core-networks.sh  -> provisions stratum_egress (+ optional outbound)
+#   2. dmz/                              -> provisions stratum_dmz (internal: true)
+#   3. database/                         -> consumes stratum_dmz
+#   4. gateway/ (--profile unique-org)   -> or stratum-org (multi-org)
 #
 # Deploying a consumer before this component results in the error:
 #   network stratum_dmz declared as external, but could not be found.
@@ -84,7 +89,7 @@ services:
 
   anchor:
     <<: *defaults
-    image: ${ALPINE_IMAGE:-alpine:latest}
+    image: ${ALPINE_IMAGE:-alpine}:${ALPINE_VERSION:-3.21}
     container_name: stratum-dmz-anchor
     init: true
 
@@ -139,13 +144,15 @@ services:
       com.stratum-core.repository: "stratum-core"
       com.stratum-core.component: "dmz"
       com.stratum-core.role: "network-anchor"
-      com.stratum-core.revision: "1.0.0"
+      com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
 networks:
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
     driver: bridge
+    internal: true
+    enable_ipv6: false
     ipam:
       config:
         - subnet: ${STRATUM_DMZ_SUBNET:-172.16.0.0/24}
