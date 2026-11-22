@@ -111,7 +111,7 @@ jobs:
             exit 1
           fi
 
-      - name: Verify Blind Internal Networks (internal: true) & No external+internal Mix
+      - name: "Verify Blind Internal Networks (internal: true) & No external+internal Mix"
         run: |
           grep -q 'internal: true' dmz/docker-compose.yml
           grep -q 'internal: true' database/docker-compose.yml
