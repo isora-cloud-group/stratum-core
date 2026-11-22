@@ -69,6 +69,12 @@ http {
         ''      close;
     }
 
+    # Deterministic source-subnet gate evaluated BEFORE rewrite/header checks
+    geo $remote_addr $stratum_from_dmz {
+        default 0;
+        ${STRATUM_DMZ_SUBNET} 1;
+    }
+
     # Docker embedded DNS resolver for runtime container IP resolution without restarts
     resolver 127.0.0.11 valid=10s ipv6=off;
     resolver_timeout 5s;
@@ -83,8 +89,11 @@ http {
         deny all;
 
         location / {
+            if ($stratum_from_dmz = 0) {
+                return 403 '{"status":"error","code":403,"message":"Forbidden: only stratum_dmz may access gatekeeper L7"}';
+            }
             if ($stratum_upstream_host = "") {
-                return 400 '{"status":"error","code":400,"message":"Forbidden or invalid X-Stratum-Upstream (must match ^app-[a-z0-9-]+)"}';
+                return 400 '{"status":"error","code":400,"message":"Forbidden or invalid X-Stratum-Upstream (must match app-slug)"}';
             }
             if ($stratum_upstream_port = "invalid") {
                 return 400 '{"status":"error","code":400,"message":"Forbidden X-Stratum-Port"}';
