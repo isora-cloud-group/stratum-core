@@ -7,10 +7,12 @@
 > *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
 
 **Componente:** Plataforma Núcleo e Infraestructura Base (Tier 1)  
-**Versión:** 2.0.0  
+**Versión:** 3.0.0  
 **Licencia:** Apache License, Version 2.0 (Apache-2.0)  
 **Titularidad:** Sandra Gabriela Puerto Torres / Isora Cloud Group  
 **Contacto y Soporte:** `contact@isora.com.co` | [https://sandrapuerto.com](https://sandrapuerto.com)
+
+> 📖 Ver también el diseño completo de los 5 escenarios, redes `DOCKER-USER` y migración a Valkey en [DISEÑO-UNIQUE-ORG.md](../DISEÑO-UNIQUE-ORG.md) y licencias upstream en [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ---
 
@@ -76,37 +78,44 @@ stratum-core/
 
 ## 4. Secuencia de Despliegue Obligatoria
 
-> [!CAUTION]
-> El orden de inicialización es estricto. La red DMZ debe existir antes de iniciar la base de datos o el gateway.
-
-```
-Paso 1: dmz/      ───► Crea stratum_dmz y levanta anchor
+```text
+Paso 0: ../scripts/init-core-networks.sh + sudo ./scripts/stratum-firewall.sh apply
+        (Crea stratum_egress con enable_icc=false y asegura DOCKER-USER en el kernel)
                          │
                          ▼
-Paso 2: database/ ───► Conecta proxy L4 a stratum_dmz y arranca motores
+Paso 1: dmz/      ───► Crea stratum_dmz (internal: true) y levanta anchor
                          │
                          ▼
-Paso 3: gateway/  ───► Conecta ingress a stratum_dmz e inicia túneles
+Paso 2: database/ ───► Conecta proxy L4 a stratum_dmz y arranca Postgres 16 / Mongo 8.0
+                         │
+                         ├───► Escenario Mono-Org (`unique-org` / `unique-org-dedicated`):
+                         │     Paso 3a: gateway/ con `docker compose --profile unique-org up -d`
+                         │              (cloudflared + NPM con NPM_ADMIN_BIND + stratum-apps-gatekeeper)
+                         │
+                         └───► Escenarios Multi-Org (`multi-org` / `multi-org-dedicated`):
+                               Paso 3b: Omitir gateway/ e iniciar directamente cada `stratum-org`
+                                        con `--profile multi-org --profile cache --profile tunnel`
 ```
 
 ---
 
-## 5. Fase 1: Despliegue de la Red DMZ y Contenedor de Anclaje (dmz/)
-
-Navegue al directorio de la DMZ y levante el servicio:
+## 5. Fase 0 y 1: Redes Kernel, Firewall DOCKER-USER y DMZ (`dmz/`)
 
 ```bash
-cd /ruta/a/stratum-core/dmz
+cd /ruta/a/stratum-core
+./scripts/init-core-networks.sh
+sudo ./scripts/stratum-firewall.sh apply
+sudo ./scripts/stratum-firewall.sh install-systemd   # Persistencia tras reinicio
+
+cd dmz
+cp .env.example .env && chmod 600 .env
 docker compose up -d
 ```
 
 ### Verificación
 ```bash
-docker ps --filter "name=stratum-dmz-anchor" --format "{{.Names}}: {{.Status}}"
-# Salida esperada: stratum-dmz-anchor: Up (healthy)
-
-docker network ls --filter "name=stratum_dmz"
-# Debe listar la red stratum_dmz con driver bridge
+docker network inspect stratum_dmz --format '{{.Internal}}'
+# Salida esperada: true
 ```
 
 ---
@@ -148,26 +157,34 @@ Debe observar en estado `healthy`:
 
 ---
 
-## 7. Fase 3: Despliegue del Gateway Perimetral y Túneles (gateway/)
+## 7. Fase 3: Despliegue del Gateway `unique-org` (`gateway/`, solo Mono-Organización)
 
-Navegue al directorio del gateway y configure las credenciales del panel de control:
+> En arquitectura **Multi-Organización (`multi-org`)**, cada `stratum-org` despliega su propio túnel directamente hacia su router (`stratum_<org>_ingress`), por lo que **no** es necesario levantar `gateway/`.
+
+En entornos de **Mono-Organización (`unique-org` / `unique-org-dedicated`)**:
 
 ```bash
 cd /ruta/a/stratum-core/gateway
-cp .env.example .env
-nano .env
+cp .env.example .env && chmod 600 .env
+# Configure CF_TUNNEL_TOKEN y NPM_ADMIN_BIND (127.0.0.1 o IP Tailscale 100.64.0.0/10; NUNCA 0.0.0.0)
+docker compose --profile unique-org up -d
+
+# Alternativa sin puerto en host (acceso admin NPM únicamente por Cloudflare Access/WARP):
+docker compose -f docker-compose.yml -f docker-compose.tunnel-admin.yml --profile unique-org up -d
 ```
 
-Inicie el enrutador de ingreso:
-```bash
-docker compose up -d
-```
-
-### Verificación del Gateway
+### Verificación del Gateway y Gatekeeper
 ```bash
 docker compose ps
+../scripts/verify-isolation.sh --mode unique-org
 ```
-El contenedor `stratum-gateway-npm` estará conectado a `stratum_dmz` y a la red interna del gateway (`stratum_gateway_internal`), listo para recibir tráfico de los túneles Cloudflare de las organizaciones.
+- El túnel `stratum-gateway-cloudflared` conecta solo `stratum_egress` y `stratum_gateway_internal`.
+- `stratum-gateway-npm` enruta HTTP desde `stratum_gateway_internal` hacia `stratum-apps-gatekeeper:8080` en `stratum_dmz`, enviando en cada Proxy Host:
+  ```nginx
+  proxy_set_header X-Stratum-Upstream "app-<proyecto>";
+  proxy_set_header X-Stratum-Port "<puerto>";
+  ```
+- Desde `stratum_applications`, el puerto `8080` de `stratum-apps-gatekeeper` rechaza conexiones con `403 Forbidden`; las apps únicamente pueden consumir L4 en `stratum-database-nginx:5432` o `:27017`.
 
 ---
 

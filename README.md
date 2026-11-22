@@ -10,9 +10,9 @@
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
 [![Code Implementation](https://img.shields.io/badge/Powered%20By-Google%20Antigravity%20AI-6366f1?style=for-the-badge&logo=google&logoColor=white)](#)
 [![Initial Synthesis](https://img.shields.io/badge/v1%20Synthesis-DeepSeek-0ea5e9?style=for-the-badge&logo=deepseek&logoColor=white)](#)
-[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#2-architecture)
-[![Ingress](https://img.shields.io/badge/Ingress-Multi--Organization%20Tunnels-0284c7?style=for-the-badge&logo=cloudflare&logoColor=white)](gateway/README.md)
-[![Security](https://img.shields.io/badge/Security-Cap--Drop%20%7C%20Isolated%20Data%20Tier-emerald?style=for-the-badge)](SECURITY.md)
+[![Architecture](https://img.shields.io/badge/Architecture-Stratum%20Core%20v3.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](#2-architecture)
+[![Ingress](https://img.shields.io/badge/Ingress-5%20Scenarios%20%7C%20Unique--Org-0284c7?style=for-the-badge&logo=cloudflare&logoColor=white)](gateway/README.md)
+[![Security](https://img.shields.io/badge/Security-Zero%20Public%20Ports%20%7C%20DOCKER--USER-emerald?style=for-the-badge)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 *«Aislamiento por diseño, no por disciplina»*
@@ -41,115 +41,90 @@ Single-server Docker deployments that host more than one client tend to run into
 2. **Recurring cost of managed services:** load balancers, multi-VPC gateways and managed database instances can be disproportionate for small and medium workloads.
 3. **Flat networks:** containers on default bridge networks can reach each other and the databases, with no defined boundary around the data tier.
 
-Stratum-Core addresses them through **topological island isolation and per-organization tunnels**:
+Stratum-Core addresses them through **Linux kernel network namespaces, `DOCKER-USER` firewall confinement, and per-tenant or single-org tunnel isolation**:
 
-* **Self-managed, lower recurring cost:** several organizations run on one self-managed host instead of separate managed services.
-* **Per-organization ingress:** each organization runs its own `cloudflared` process with its own tunnel token. Organizations connect their own Cloudflare accounts, WAF rules and access policies without sharing credentials.
-* **No application ports published on the host:** all web ingress arrives through authenticated outbound Cloudflare Tunnels.
-* **Boundary client pattern:** the persistence engines live on a network with `internal: true` (no external egress) and are reached only through a Layer 4 TCP proxy.
+* **Self-managed, lower recurring cost:** operate multi-organization hosting (`multi-org` / `multi-org-dedicated`), single-organization multi-app hosting (`unique-org` / `unique-org-dedicated`), or local development (`standalone`) from one unified architecture.
+* **Zero Public Ports (`0.0.0.0` prohibited):** all external traffic arrives via authenticated outbound Cloudflare Tunnels (`stratum_egress` with `enable_icc=false` and `DOCKER-USER` filtering). Only two controlled, audited exceptions exist (ADR-0007): NPM admin (`NPM_ADMIN_BIND` restricted to loopback `127.0.0.1`/`::1`, Tailscale CGNAT `100.64.0.0/10`, or omitted via `gateway/docker-compose.tunnel-admin.yml`), and `standalone` dev mode on `127.0.0.1`.
+* **No cross-org NPM blast radius:** in `multi-org` modes, each `stratum-org` deploys its own `cloudflared` inside `stratum_${TENANT_ORG}_ingress` directly in front of its org router. Shared NPM + dynamic `stratum-apps-gatekeeper` live exclusively under `gateway/ --profile unique-org` (ADR-0006).
+* **Boundary client pattern & Valkey:** PostgreSQL 16 (`scram-sha-256`) and MongoDB 8.0 reside inside `stratum_database_internal` (`internal: true`) mediated exclusively by the L4 TCP proxy `stratum-database-nginx` (`stratum-database-core`). Sovereign in-memory caches use **Valkey 8.1** (`valkey/valkey:8.1-alpine`, BSD-3-Clause, ADR-0005).
 
-> **Dependency note:** the pattern runs on any Docker host, but its ingress layer depends on Cloudflare Tunnel.
+> **Dependency note:** the pattern runs on any Linux Docker host supporting network namespaces and netfilter `DOCKER-USER`; production ingress depends on Cloudflare Zero Trust Tunnels. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for upstream container licenses (including SSPL v1 / AGPL-3.0 commercial review notices).
 
 ---
 
 ## 2. Architecture
 
-### 2.1 Platform Topology
+### 2.1 Five-Scenario Platform Topology (Multi-Org & Unique-Org)
 
 ```mermaid
 graph TB
-    subgraph Edge ["🌐 Cloudflare Edge (one account per organization)"]
-        UsersPri["🏢 Primary Org Users<br/>(primary-org.com)"] --> CF_Pri["Primary Org<br/>Cloudflare Account"]
-        UsersA["🏢 Org A Users<br/>(org-a.com)"] --> CF_A["Org A<br/>Cloudflare Account"]
-    end
+    CF_EDGE["Cloudflare Edge<br/>(7844 TCP/UDP outbound-only)"]
+    ADM["Operator<br/>(127.0.0.1 / Tailscale 100.64.0.0/10 / WARP)"]
 
-    subgraph Host ["🖥️ Docker Host (no application ports published)"]
-        subgraph GatewayIsland ["🚪 Tier 1: Access Layer (gateway/)"]
-            NPM["Nginx Proxy Manager<br/>(internal routing & SSL)"]
-            Net_GW(("stratum_gateway_internal<br/>(internal bridge)"))
-            NPM --- Net_GW
+    subgraph Host ["Linux Docker Host (Zero Public Ports on 0.0.0.0 + DOCKER-USER Kernel Firewall)"]
+        EGRESS(("stratum_egress<br/>bridge NAT, enable_icc=false<br/>172.30.10.0/24"))
+
+        subgraph GatewayUnique ["Tier 1: gateway/ (--profile unique-org ONLY)"]
+            CF_U["stratum-gateway-cloudflared"]
+            GW_INT(("stratum_gateway_internal<br/>internal: true"))
+            NPM["stratum-gateway-npm<br/>(Admin: NPM_ADMIN_BIND:81)"]
+            DMZ_NET(("stratum_dmz<br/>internal: true<br/>172.16.0.0/24"))
+            GK["stratum-apps-gatekeeper<br/>(:8080 allow DMZ | :5432,:27017)"]
+            APPS_NET(("stratum_applications<br/>internal: true<br/>172.30.12.0/24"))
+            U_APP["unique-org Apps<br/>(alias: app-&lt;project&gt;)"]
+            U_DED["unique-org-dedicated Web<br/>+ &lt;app&gt;_internal (internal:true)"]
+
+            CF_U --- EGRESS
+            CF_U --> GW_INT --> NPM --> DMZ_NET --> GK --> APPS_NET
+            APPS_NET --> U_APP
+            APPS_NET --> U_DED
+            ADM -.-> NPM
         end
 
-        subgraph SharedDMZ ["🛡️ Tier 1: Shared DMZ (dmz/)"]
-            DMZ_Net(("stratum_dmz<br/>(shared bridge network)"))
+        subgraph MultiOrg ["Tier 2: stratum-org (--profile multi-org)"]
+            CF_A["stratum-tunnel-orgA"]
+            ING_A(("stratum_orgA_ingress<br/>internal: true"))
+            RTR_A["stratum-org-orgA-nginx"]
+            ORG_A(("stratum_orgA_internal<br/>internal: true"))
+            VK_A[("Valkey 8.1 (ACL)")]
+            M_APP["multi-org / -dedicated Apps"]
+
+            CF_A --- EGRESS
+            CF_A --> ING_A --> RTR_A --> ORG_A
+            ORG_A --> VK_A
+            ORG_A --> M_APP
+            RTR_A --- DMZ_NET
         end
 
-        subgraph OrgIslands ["🏢 Tier 2: Organization Islands (stratum-org)"]
-            subgraph IslandPri ["Primary Org Sovereign Island"]
-                Tunnel_Pri["stratum-tunnel-primary<br/>(Cloudflare Tunnel)"]
-                OrgNginxPri["stratum-org-primary-nginx<br/>(L7 Boundary Client)"]
-                OrgNetPri(("stratum_primary_internal<br/>(internal bridge)"))
-                AppPri["primary-portal<br/>(primary-org.com)"]
+        subgraph DatabaseIsland ["Tier 1: Data Layer (database/)"]
+            DB_Proxy["stratum-database-nginx<br/>(L4 TCP proxy / DMZ alias: stratum-database-core)"]
+            DB_Net(("stratum_database_internal<br/>internal: true"))
+            Postgres[("PostgreSQL 16 (scram-sha-256)")]
+            MongoDB[("MongoDB 8.0 (rs0)")]
 
-                Tunnel_Pri -.->|HTTP Ingress| Net_GW
-                OrgNginxPri --> OrgNetPri
-                OrgNetPri --> AppPri
-            end
-
-            subgraph IslandA ["Org A Sovereign Island (/opt/org-a/)"]
-                Tunnel_A["stratum-tunnel-org-a<br/>(Cloudflare Tunnel)"]
-                OrgNginxA["stratum-org-org-a-nginx<br/>(L7 Boundary Client)"]
-                OrgNetA(("stratum_org-a_internal<br/>(internal bridge)"))
-                AppA["org-a-workloads<br/>(Overleaf, APIs, Portals)"]
-
-                Tunnel_A -.->|HTTP Ingress| Net_GW
-                OrgNginxA --> OrgNetA
-                OrgNetA --> AppA
-            end
-        end
-
-        subgraph DatabaseIsland ["🗄️ Tier 1: Data Layer (database/)"]
-            DB_Proxy["stratum-database-nginx<br/>(Layer 4 TCP boundary proxy)"]
-            DB_Net(("stratum_database_internal<br/>(internal: true)"))
-
-            Postgres[("PostgreSQL 16")]
-            MongoDB[("MongoDB 7.0")]
-
-            DB_Proxy --> DB_Net
+            DMZ_NET --> DB_Proxy --> DB_Net
             DB_Net --> Postgres
             DB_Net --> MongoDB
         end
     end
 
-    CF_Pri -.->|Outbound tunnel| Tunnel_Pri
-    CF_A -.->|Outbound tunnel| Tunnel_A
-
-    NPM --> DMZ_Net
-    DMZ_Net --> OrgNginxPri
-    DMZ_Net --> OrgNginxA
-    DMZ_Net --> DB_Proxy
-
-    AppPri -->|Split-Horizon TCP| OrgNginxPri
-    AppA -->|Split-Horizon TCP| OrgNginxA
-    OrgNginxPri -.->|L4 Egress Forwarder| DB_Proxy
-    OrgNginxA -.->|L4 Egress Forwarder| DB_Proxy
-
-    classDef edge fill:#f59e0b,stroke:#b45309,stroke-width:2px,color:#000;
-    classDef gateway fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#fff;
-    classDef dmz fill:#0f172a,stroke:#f59e0b,stroke-width:2px,color:#fff;
-    classDef org fill:#0f172a,stroke:#10b981,stroke-width:2px,color:#fff;
-    classDef consumer fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#fff;
-    classDef database fill:#1e293b,stroke:#ec4899,stroke-width:2px,color:#fff;
-
-    class UsersPri,UsersA,CF_Pri,CF_A edge;
-    class Tunnel_Pri,Tunnel_A,NPM gateway;
-    class DMZ_Net dmz;
-    class OrgNginxPri,OrgNginxA org;
-    class AppPri,AppA consumer;
-    class DB_Proxy,Postgres,MongoDB database;
+    EGRESS <-->|"7844/udp+tcp (DOCKER-USER)"| CF_EDGE
+    U_APP -->|":5432 / :27017"| GK
+    RTR_A -.->|":5432 / :27017"| DB_Proxy
 ```
 
 ---
 
 ## 3. Components
 
-Stratum is split into three autonomous components. Each one is an independent Compose project with its own lifecycle, configuration and network:
+Stratum-Core splits into kernel network automation, DMZ anchor, mono-org gateway, and isolated database persistence:
 
-| Component | Revision | Responsibility | Network | Isolation |
+| Component | Revision | Responsibility | Network(s) | Isolation |
 | :--- | :--- | :--- | :--- | :--- |
-| [`dmz/`](dmz/) | `1.0.0` | Shared network provisioning & persistence anchor | `stratum_dmz` | Convergence bridge between tiers |
-| [`gateway/`](gateway/) | `2.0.0` | Central L7 Ingress Multiplexer (Nginx Proxy Manager) | `stratum_gateway_internal`, `stratum_dmz` | Zero-Trust L7 routing, zero host port exposure |
-| [`database/`](database/) | `2.0.0` | Multi-engine persistence (Postgres 16, Mongo 7.0 with auto-bootstrap) & TCP proxy | `stratum_database_internal` | Isolated internal network (`internal: true`) |
+| [`scripts/`](scripts/) | `3.0.0` | Network bootstrap (`init-core-networks.sh`), `DOCKER-USER` firewall (`stratum-firewall.sh` + systemd), and `verify-isolation.sh` | `stratum_egress`, `stratum_outbound` (opt.) | `enable_icc=false`, IPv4/IPv6 `DOCKER-USER` deny-by-default |
+| [`dmz/`](dmz/) | `2.0.0` | Blind DMZ provisioning & sentinel anchor | `stratum_dmz` | `internal: true`, IPv6 disabled, UID `65534` |
+| [`gateway/`](gateway/) | `3.0.0` | **Mono-org (`--profile unique-org`)** stack: `cloudflared`, `NPM`, `stratum-apps-gatekeeper`, `http_top.conf` | `stratum_egress`, `stratum_gateway_internal`, `stratum_dmz`, `stratum_applications` | Strict whitelist `^app-[a-z0-9-]+$`, `allow DMZ` (:8080), Zero Public Ports |
+| [`database/`](database/) | `2.1.0` | `postgres:16-alpine` (`scram-sha-256`), `mongo:8.0` (`rs0`), & L4 proxy (`stratum-database-nginx`) | `stratum_database_internal` + `stratum_dmz` | `internal: true`, IPv6 disabled, `cap_drop: ALL` on L4 proxy |
 
 ---
 
@@ -159,68 +134,47 @@ Stratum is split into three autonomous components. Each one is an independent Co
 sequenceDiagram
     autonumber
     actor UserA as Org A User (app.org-a.com)
-    participant CF_A as Cloudflare Edge (Org A account)
-    participant Tunnel_A as stratum-tunnel-org-a (Org Island)
-    participant NPM as Nginx Proxy Manager (Gateway)
-    participant DMZ as stratum_dmz
-    participant OrgNginx as stratum-org-org-a-nginx (Org Boundary)
+    participant CF_A as Cloudflare Edge (Org A)
+    participant Tunnel_A as stratum-tunnel-orgA (cloudflared in egress+ingress)
+    participant OrgNginx as stratum-org-orgA-nginx (Org Boundary)
     participant App as Org A Workload (Internal)
-    participant DBProxy as stratum-database-nginx
-    participant MongoDB as MongoDB 7.0 (internal network)
+    participant DBProxy as stratum-database-nginx (DMZ: stratum-database-core)
+    participant MongoDB as MongoDB 8.0 (blind network)
 
     UserA->>CF_A: HTTPS request (app.org-a.com)
-    CF_A->>Tunnel_A: Encrypted stream (outbound tunnel)
-    Tunnel_A->>NPM: Forward HTTP via stratum_gateway_internal
-    NPM->>DMZ: Route by Host header via stratum_dmz
-    DMZ->>OrgNginx: Route by Host header
-    OrgNginx->>App: Proxy to Workload via stratum_org-a_internal
+    CF_A->>Tunnel_A: Encrypted stream (outbound 7844 via stratum_egress)
+    Tunnel_A->>OrgNginx: Forward HTTP via stratum_orgA_ingress (internal:true)
+    OrgNginx->>App: Proxy to Workload via stratum_orgA_internal (internal:true)
     opt Persistence query
         App->>OrgNginx: Connect to stratum-database-nginx:27017 (Split-Horizon L4 Egress)
         OrgNginx->>DBProxy: Forward stream over stratum_dmz to stratum-database-core:27017
         DBProxy->>MongoDB: Forward TCP stream over stratum_database_internal
         MongoDB-->>DBProxy: Query result
         DBProxy-->>OrgNginx: Stream response over stratum_dmz
-        OrgNginx-->>App: Stream response over stratum_org-a_internal
+        OrgNginx-->>App: Stream response over stratum_orgA_internal
     end
     App-->>OrgNginx: HTTP response
-    OrgNginx-->>NPM: Forward response via stratum_dmz
-    NPM-->>Tunnel_A: Forward response via stratum_gateway_internal
+    OrgNginx-->>Tunnel_A: Forward response via stratum_orgA_ingress
     Tunnel_A-->>CF_A: Encrypted response
     CF_A-->>UserA: Rendered response
 ```
 
 ---
 
-## 5. Security Baseline
+## 5. Security Baseline & Shared Responsibility
 
-The hardening specification below is applied to the containers in each tier **where the image supports it**. Some images (for example Nginx Proxy Manager or the database engines) require writable paths, which are handled through volumes or `tmpfs`.
-
-```
-                         ┌────────────────────────────────────┐
-                         │   STRATUM HARDENING BASELINE       │
-                         ├────────────────────────────────────┤
-                         │ • read_only: true (where possible) │
-                         │ • cap_drop: [ALL]                  │
-                         │ • no-new-privileges: true          │
-                         │ • tmpfs for volatile paths         │
-                         │ • internal: true for the data tier │
-                         │ • Memory, CPU & PID constraints    │
-                         │ • Log rotation (10 MB x 3)         │
-                         └────────────────────────────────────┘
-```
+The hardening specification below is applied to the containers in each tier **where the image supports it**. Some images (for example Nginx Proxy Manager or the database engines) require writable paths, handled through volumes or capped `tmpfs`. All isolation is enforced through **Linux kernel network namespaces (`internal: true`, `enable_icc: "false"`) and netfilter `DOCKER-USER` firewall chains**, not physical hardware separation.
 
 ### 5.1 What the design provides
 
-* **No application ports on the host:** the host does not publish `80`, `443` or database ports. Cloudflare terminates TLS at the edge and forwards requests through authenticated outbound tunnels.
-* **Per-organization ingress separation:** organizations do not share Cloudflare API keys or tunnel credentials. Each one runs a separate `cloudflared` process.
-* **Defined data-tier boundary:** the database engines (`postgres`, `mongodb`) sit on `stratum_database_internal` (`internal: true`), with no external egress. Applications reach them only through the TCP boundary proxy, and still need valid database credentials.
-* **Immutable root filesystem where supported:** with `read_only: true`, containers cannot modify their own root filesystem. Temporary files go to capped `tmpfs` mounts.
+* **Zero Public Ports (`0.0.0.0` prohibited):** inbound web ingress uses outbound-initiated Cloudflare Tunnels. Allowed local exceptions (`NPM_ADMIN_BIND` on loopback/Tailscale `100.64.0.0/10` or tunnel override in `unique-org`, and `127.0.0.1` in `standalone` dev) are checked by `stratum doctor`.
+* **Blind DMZ & Persistence Tier:** `stratum_dmz`, `stratum_gateway_internal`, `stratum_applications`, `stratum_<org>_ingress`, `stratum_<org>_internal`, and `stratum_database_internal` all enforce `internal: true` (zero direct internet route).
+* **Dedicated DB Roles & Valkey Hardening:** `stratum-cli` provisions least-privilege `<org>_<service>` roles with `REVOKE ALL FROM PUBLIC` and `scram-sha-256`; caches run Valkey 8.1 (`valkey/valkey:8.1-alpine`, BSD-3-Clause) with `--aclfile` disabling `CONFIG`/`MODULE`/`DEBUG`/`SHUTDOWN`.
 
-### 5.2 Scope and limitations
+### 5.2 Shared Responsibility & Residual Risks
 
-* **Applications share `stratum_dmz`.** Isolation between organizations is enforced at the ingress layer (separate tunnels and credentials) and at the data tier (credentials per database or user). It is **not** enforced between application containers: any container on `stratum_dmz` can reach the other applications and the database proxy. A compromised application therefore reaches the DMZ, not only itself.
-* **Stronger tenant isolation** requires a separate network per organization and separate database credentials with minimal privileges. This is a recommended extension and is not part of the current baseline.
-* **Ingress depends on Cloudflare Tunnel.** The host does not publish ports, but availability and access policies at the edge depend on that service.
+* **Intra-network lateral risk (Shared Responsibility):** Within shared application segments (`stratum_${TENANT_ORG}_internal` in standard `multi-org` or `stratum_applications` in standard `unique-org`), peer apps share an internal bridge. Stratum enforces isolation *between* organizations, kernel firewall confinement on egress, and base hardening; **the deploying organization/operator assumes residual risk inside shared application networks** (especially when running custom/third-party code) and should use **`*-dedicated` profiles** for high-risk workloads (e.g., Overleaf, Nextcloud).
+* **NPM Admin Panel Warning (`unique-org`):** Because `NPM` attaches to both `gateway_internal` and `stratum_dmz`, port `:81` is reachable from `stratum_dmz` containers and any compromise of NPM exposes both sides. Apps live strictly in `stratum_applications` (blocked from `:8080` and DMZ), and operators are advised to secure NPM behind strong passwords, MFA, Tailscale, or `docker-compose.tunnel-admin.yml` (Cloudflare Access).
 
 ---
 
@@ -241,53 +195,53 @@ Before deploying the Stratum platform core, verify that the host environment sat
 
 ## 7. Deployment Runbook
 
-The components must be started in order to satisfy the Docker network dependencies.
+The kernel networks and components must be started in order:
 
 ```mermaid
 graph LR
-    Step1["1. dmz/<br/>(provision DMZ network)"] --> Step2["2. gateway/<br/>(tunnels + Nginx Proxy Manager)"]
-    Step2 --> Step3["3. database/<br/>(engines + TCP proxy)"]
-    Step3 --> Step4["4. Applications<br/>(attach to stratum_dmz)"]
-
-    style Step1 fill:#0f172a,stroke:#f59e0b,stroke-width:2px,color:#fff
-    style Step2 fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#fff
-    style Step3 fill:#0f172a,stroke:#ec4899,stroke-width:2px,color:#fff
-    style Step4 fill:#0f172a,stroke:#10b981,stroke-width:2px,color:#fff
+    Step0["0. scripts/init-core-networks.sh<br/>(+ stratum-firewall.sh apply)"] --> Step1["1. dmz/<br/>(stratum_dmz internal:true)"]
+    Step1 --> Step2["2. database/<br/>(engines + L4 proxy)"]
+    Step2 --> Step3U["3a. gateway/ --profile unique-org<br/>(Mono-Org)"]
+    Step2 --> Step3M["3b. stratum-org --profile multi-org<br/>(Multi-Org)"]
 ```
 
 ### 7.1 Commands
 
 ```bash
-# 1. Provision the shared DMZ network
+# 0. Bootstrap NAT egress network (enable_icc=false) & apply kernel DOCKER-USER firewall
+./scripts/init-core-networks.sh
+sudo ./scripts/stratum-firewall.sh apply
+# Optional persistence across reboots: sudo ./scripts/stratum-firewall.sh install-systemd
+
+# 1. Provision the blind DMZ network (internal: true)
 cd dmz/
 cp .env.example .env && chmod 600 .env
 docker compose up -d
 
-# 2. Deploy the access tier
-cd ../gateway/
-cp .env.example .env && chmod 600 .env
-docker compose up -d
-
-# 3. Deploy the data tier and boundary proxy
+# 2. Deploy the data tier and L4 boundary proxy
 cd ../database/
 cp .env.example .env && chmod 600 .env
 docker compose up -d
+
+# 3a. ONLY for Mono-Organization (`unique-org`) deployments:
+cd ../gateway/
+cp .env.example .env && chmod 600 .env
+docker compose --profile unique-org up -d
+# (Multi-Org deployments skip gateway/ and deploy each stratum-org directly!)
 ```
 
 ### 7.2 Verification
 
 ```bash
-# Container health and networks across tiers
-docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Networks}}"
-
-# Network segmentation
+./scripts/verify-isolation.sh --mode unique-org
 docker network ls | grep stratum
 ```
 
 Expected networks:
-* `stratum_dmz` (bridge, shared between tiers)
-* `stratum_gateway_internal` (bridge, tunnel ingress)
+* `stratum_egress` (bridge NAT, `enable_icc: false`, `DOCKER-USER` restricted)
+* `stratum_dmz` (bridge, `internal: true`)
 * `stratum_database_internal` (bridge, `internal: true`)
+* `stratum_gateway_internal` & `stratum_applications` (bridge, `internal: true`, provisioned by `gateway/ --profile unique-org`)
 
 ---
 
@@ -381,6 +335,6 @@ Distributed under the **Apache License, Version 2.0 (Apache-2.0)**. See [LICENSE
 
 ### Trademarks & Nominative Fair Use
 
-All product names, trademarks, registered trademarks, service marks, and company names mentioned in this repository and documentation (including but not limited to **Docker®**, **Docker Compose™**, **Nginx®**, **PostgreSQL®**, **MongoDB®**, **Redis®**, **Overleaf®**, **Cloudflare®**, **Cloudflare Tunnel™**, **Python®**, and **Linux®**) are the property of their respective holders.
+All product names, trademarks, registered trademarks, service marks, and company names mentioned in this repository and documentation (including but not limited to **Docker®**, **Docker Compose™**, **Nginx®**, **PostgreSQL®**, **MongoDB®**, **Valkey™**, **Redis®** [strictly nominative RESP wire-protocol compatibility], **Overleaf®**, **Nextcloud®**, **Cloudflare®**, **Cloudflare Tunnel™**, **Tailscale®**, **Python®**, and **Linux®**) are the property of their respective holders.
 
 Their use within this project is strictly for nominative, descriptive, and architectural identification purposes under fair use principles, and does not imply any affiliation, sponsorship, endorsement, certification, or commercial partnership between the trademark owners and the author or maintainers of Stratum.
