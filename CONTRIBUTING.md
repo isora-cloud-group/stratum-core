@@ -11,7 +11,8 @@ Every contribution must maintain the following architectural principles establis
 1. **Isolation by Design:** Segmentation is enforced via Linux network namespaces (`internal: true` bridges, `enable_icc: "false"` egress bridges) and kernel `DOCKER-USER` firewall chains (`scripts/stratum-firewall.sh`).
 2. **Single Responsibility per Component:**
    * `dmz/`: Provisions `stratum_dmz` (`internal: true`) via `stratum-dmz-anchor`. No business services.
-   * `gateway/`: Under `--profile unique-org`, runs `cloudflared`, `NPM`, and dynamic `stratum-apps-gatekeeper` (`^app-[a-z0-9-]+$` whitelist) forwarding to `stratum_applications`. Multi-org tenants run their own tunnels in `stratum-org`.
+   * `gateway/`: Under `--profile unique-org`, runs the edge tier (`cloudflared` and `NPM`). Multi-org tenants run their own tunnels in `stratum-org`.
+   * `applications/`: Under `--profile unique-org`, provisions `stratum_applications` (`internal: true`) and runs dynamic `stratum-apps-gatekeeper` (`^app-[a-z0-9-]+$` whitelist).
    * `database/`: Manages `postgres:16-alpine` (`scram-sha-256`) and `mongo:8.0` inside `stratum_database_internal` behind `nginx-database`.
 3. **Hardening Baseline:**
    * `read_only: true` on container root filesystems wherever technically feasible.

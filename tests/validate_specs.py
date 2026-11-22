@@ -261,7 +261,7 @@ def main():
     if not os.path.isdir(os.path.join(core_dir, "dmz")):
         core_dir = os.path.join(parent_dir, "stratum-core")
     if os.path.isdir(core_dir):
-        for sub in ["dmz", "gateway", "database"]:
+        for sub in ["dmz", "gateway", "database", "applications"]:
             sub_path = os.path.join(core_dir, sub)
             if os.path.exists(os.path.join(sub_path, "docker-compose.yml")):
                 v = ComposeValidator(sub_path, is_workload=False)
