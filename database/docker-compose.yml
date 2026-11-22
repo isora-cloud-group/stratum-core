@@ -248,16 +248,16 @@ services:
     restart: "no"
     read_only: true
     tmpfs:
-      - /tmp:size=8m,mode=1777,nosuid,nodev,noexec
+      - /tmp:size=32m,mode=1777,nosuid,nodev,noexec
     networks:
       - database_internal
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
-    pids_limit: 50
-    mem_limit: 128m
-    memswap_limit: 128m
+    pids_limit: 128
+    mem_limit: 512m
+    memswap_limit: 512m
     depends_on:
       mongodb:
         condition: service_healthy
