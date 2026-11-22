@@ -1,0 +1,16 @@
+[Unit]
+Description=Stratum Core Kernel Firewall (DOCKER-USER Egress Confinement)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/stratum/firewall.env
+ExecStart=/usr/local/sbin/stratum-firewall.sh apply
+ExecReload=/usr/local/sbin/stratum-firewall.sh apply
+ExecStop=/usr/local/sbin/stratum-firewall.sh uninstall
+
+[Install]
+WantedBy=multi-user.target
