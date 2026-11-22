@@ -4,26 +4,26 @@
 
 **Repository:** `stratum-core`  
 **Component:** `database`  
-**Revision:** 2.0.0  
+**Revision:** 2.1.0  
 **Status:** Production  
 
 ---
 
 ## 1. Overview
 
-`database` is the data layer of the Stratum platform. It hosts the multi-engine persistence layer (relational and document) and exposes them exclusively to internal platform consumers through a hardened boundary client, in strict accordance with the Stratum Topological Island Isolation pattern.
+`database` is the persistence layer of the Stratum platform. Both `multi-org` routers (`stratum-org`) and the `unique-org` gatekeeper (`stratum-apps-gatekeeper`) consume its Layer 4 TCP proxy (`stratum-database-nginx` / alias `stratum-database-core` in `stratum_dmz`) to reach isolated persistence engines inside `stratum_database_internal` (`internal: true`).
 
-The component contains five services: two persistent stateful engines, two transient bootstrap containers, and one Layer 4 boundary stream proxy:
-
-| Service | Lifecycle | Role | Image | Wire Protocol / Port |
+| Service | Lifecycle | Role | Pinned Image (via `.env`) | Wire Protocol / Port |
 |---|---|---|---|---|
-| `postgres` | Daemon | Relational engine | `postgres:latest` (Pin recommended) | TCP :5432 |
-| `mongodb-init-keyfile` | Transient (Init) | Automated Keyfile generation | `mongo:latest` | N/A (Internal filesystem) |
-| `mongodb` | Daemon | Document engine (Replica Set `rs0`) | `mongo:latest` (or `mongo:7.0`) | TCP :27017 |
-| `mongodb-init-replicaset` | Transient (Bootstrap) | Automated Replica Set discovery | `mongo:latest` | TCP :27017 (mongosh) |
-| `nginx-database` | Daemon | Boundary client (Layer 4 TCP stream proxy) [DMZ Alias: stratum-database-core] | `nginx:latest` | Ports :5432, :27017 (HTTP :8080) |
+| `postgres` | Daemon | Relational engine (`scram-sha-256`) | `${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}` | TCP :5432 |
+| `mongodb-init-keyfile` | Transient (Init) | Automated keyfile generation | `${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}` | N/A |
+| `mongodb` | Daemon | Document engine (Replica Set `rs0`) | `${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}` | TCP :27017 |
+| `mongodb-init-replicaset` | Transient (Bootstrap) | Automated Replica Set `rs0` discovery | `${MONGO_IMAGE:-mongo}:${MONGO_VERSION:-8.0}` | TCP :27017 (`mongosh`) |
+| `nginx-database` | Daemon | L4 TCP stream proxy (`stratum-database-core` in DMZ) | `${NGINX_IMAGE:-nginx}:${NGINX_VERSION:-1.28-alpine}` | TCP :5432, :27017 (HTTP :8080) |
 
-Engines are provisioned with administrative credentials only. Scoped application accounts are the strict responsibility of each consuming application at provisioning time.
+> **Third-Party License Note:** `mongo:8.0` is licensed upstream under **SSPL v1**. See [../THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) before offering MongoDB as part of a commercial managed service.
+
+Engines use dedicated per-service credentials provisioned via `stratum-cli` (`<org>_<service>`) with `REVOKE ALL ON DATABASE ... FROM PUBLIC` and `scram-sha-256`.
 
 ---
 
@@ -132,9 +132,12 @@ The boundary client is a hardened Nginx container configured exclusively in Laye
 | `MONGO_ROOT_PASSWORD` | **Yes** | — | Administrative password for MongoDB |
 | `STRATUM_DMZ_NETWORK` | No | `stratum_dmz` | Shared convergence network name |
 | `TZ` | No | `America/Bogota` | System time zone for container logs |
-| `POSTGRES_IMAGE` | No | `postgres:latest` | PostgreSQL image tag override |
-| `MONGO_IMAGE` | No | `mongo:latest` | MongoDB image tag override |
-| `NGINX_IMAGE` | No | `nginx:latest` | Nginx image tag override |
+| `POSTGRES_IMAGE` | No | `postgres` | PostgreSQL image repository |
+| `POSTGRES_VERSION` | No | `16-alpine` | PostgreSQL image version tag |
+| `MONGO_IMAGE` | No | `mongo` | MongoDB image repository |
+| `MONGO_VERSION` | No | `8.0` | MongoDB image version tag (set `7.0` on kernels impacted by SERVER-121912) |
+| `NGINX_IMAGE` | No | `nginx` | Nginx image repository |
+| `NGINX_VERSION` | No | `1.28-alpine` | Nginx image version tag |
 
 ### 5.2 Deployment Procedure
 
@@ -264,8 +267,8 @@ docker exec stratum-database-mongodb \
 
 | Control | postgres | mongodb-init-keyfile | mongodb | mongodb-init-replicaset | nginx-database |
 |---|---|---|---|---|---|
-| Read-only Root FS (`read_only: true`) | Yes | No (writes keyfile) | Yes | No (transient script) | Yes |
-| Linux Capabilities Drop (`cap_drop: ALL`) | Yes | Default | Yes | Default | Yes |
+| Read-only Root FS (`read_only: true`) | Yes | Yes | Yes | Yes (`HOME: /tmp`) | Yes |
+| Linux Capabilities Drop (`cap_drop: ALL`) | Yes | Yes (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`) | Yes | Yes (`ALL` dropped) | Yes |
 | Explicit Capabilities Added (`cap_add`) | 5 caps | None | 6 caps | None | None |
 | No Privilege Escalation (`no-new-privileges`) | Yes | Yes | Yes | Yes | Yes |
 | Host Ports Published (`ports`) | None | None | None | None | None |
@@ -313,7 +316,7 @@ docker exec stratum-database-mongodb \
 | Repository | `stratum-core` |
 | Component | `database` |
 | Architect / Author | Sandra Gabriela Puerto Torres |
-| Revision | 2.0.0 |
+| Revision | 2.1.0 |
 | Status | Production |
 | Classification | Public / Architecture Specification |
 | License | Apache-2.0 |

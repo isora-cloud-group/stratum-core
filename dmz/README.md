@@ -4,7 +4,7 @@
 
 **Repository:** `stratum-core`
 **Component:** `dmz`
-**Revision:** 1.0.0
+**Revision:** 2.0.0
 **Status:** Production
 
 ---
@@ -12,14 +12,18 @@
 ## 1. Overview
 
 `dmz` is a foundational component of the Stratum platform. It provisions
-and maintains `stratum_dmz`, the shared Docker network that serves as the
-point of convergence between the access layer (`gateway`) and the
-boundary clients of each Stratum island (`database` and any future
-island).
+and maintains `stratum_dmz` (`internal: true`, IPv6 disabled), the air-gapped
+Docker network that serves as the point of convergence between perimeter boundary
+proxies (`gateway/` under `unique-org`, or `stratum-org` routers in `multi-org`)
+and the Layer 4 database proxy (`database/`).
 
-The component does not host business services. It contains no
-application logic, exposes no network ports, and processes no data. Its
-sole responsibility is the lifecycle of the shared network.
+> **Zero Applications in `stratum_dmz`:** Business applications **never**
+> attach directly to `stratum_dmz`. Workloads reside inside `stratum_${TENANT_ORG}_internal`
+> (`multi-org`), `stratum_applications` (`unique-org`), or private `<app>_internal` networks.
+
+External NAT networks (`stratum_egress` and optional `stratum_outbound`, both with
+`enable_icc=false` and `DOCKER-USER` host firewall rules) are provisioned alongside DMZ via
+`../scripts/init-core-networks.sh` so that egress cardinality stays minimal (zero dummy anchors on NAT nets).
 
 ## 2. Purpose and Scope
 
@@ -46,27 +50,17 @@ the Stratum design and is not supported.
 
 ```mermaid
 graph TD
-    Internet(["🌐 Internet Ingress"]) --> Gateway["🚪 gateway/ (cloudflared → NPM)"]
-    Gateway -->|Forward to DMZ| DMZ(("🛡️ stratum_dmz<br/>(Provisioned & Anchored by this component)"))
-    
-    subgraph StratumIslands ["🏝️ Stratum Islands & Application Consumers"]
-        App1["📦 landing-sgpt-web"]
-        App2["📦 Custom Enterprise App"]
-        DB["🗄️ database/ (nginx-database boundary)"]
-    end
-
-    DMZ --> App1
-    DMZ --> App2
-    DMZ --> DB
-
-    style DMZ fill:#0f172a,stroke:#f59e0b,stroke-width:2px,color:#fff
-    style Gateway fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#fff
-    style StratumIslands fill:#030712,stroke:#334155,stroke-width:1px,color:#fff
+    Gateway["gateway/ (unique-org)<br/>NPM + stratum-apps-gatekeeper"] -->|DMZ Boundary| DMZ(("stratum_dmz<br/>internal: true, 172.16.0.0/24"))
+    Orgs["stratum-org (multi-org)<br/>nginx-org-boundary"] -->|L4 Egress Only| DMZ
+    DMZ --> Anchor["stratum-dmz-anchor (UID 65534)"]
+    DMZ --> DB["database/ (stratum-database-nginx / stratum-database-core)"]
 ```
 
-`stratum_dmz` is the only network shared across Stratum islands. All
-other networks are internal to their respective islands and are not
-reachable from this component.
+`stratum_dmz` is shared strictly among hardened boundary proxies (`gateway/`, `stratum-org`, `database/`). Application workloads cannot reach it directly.
+
+### 9.1 Why `stratum_dmz` now enforces `internal: true`
+
+As of revision `2.0.0`, `stratum_dmz` sets `internal: true` and `enable_ipv6: false`. The only components requiring internet connectivity (`cloudflared`, plus justified `--profile outbound` web apps) receive NAT strictly through dedicated `enable_icc=false` networks filtered by `scripts/stratum-firewall.sh` (`DOCKER-USER`), keeping the DMZ completely air-gapped from internet egress.
 
 ### 3.2 Anchor mechanism
 
@@ -223,12 +217,8 @@ The anchor requires no elevated privileges. Running as UID/GID 65534
 eliminates a class of container escape techniques that depend on
 root-level capabilities.
 
-**Why the network is not marked `internal: true`.**
-The `internal: true` attribute prevents connectivity to networks outside
-the Docker daemon's bridge scope. The DMZ must remain reachable by the
-`gateway` component, which requires connectivity to the host's network
-stack. Consumers that must not have external connectivity (such as the
-data layer) enforce that constraint in their own network declarations.
+**Why the network enforces `internal: true`.**
+`internal: true` prevents any container attached to `stratum_dmz` from opening outbound connections to the internet or host LAN. Components requiring external egress (`cloudflared`, or explicitly approved `--profile outbound` web apps) receive internet access solely through `enable_icc=false` NAT bridges filtered by `scripts/stratum-firewall.sh` (`DOCKER-USER`).
 
 ## 10. Troubleshooting
 
@@ -255,7 +245,7 @@ data layer) enforce that constraint in their own network declarations.
 | Repository | `stratum-core` |
 | Component | `dmz` |
 | Architect / Author | Sandra Gabriela Puerto Torres |
-| Revision | 1.0.0 |
+| Revision | 2.0.0 |
 | Status | Production |
 | Classification | Public / Architecture Specification |
 | License | Apache-2.0 |

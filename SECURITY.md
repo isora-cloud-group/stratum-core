@@ -3,7 +3,7 @@
 **Repository:** `stratum-core`  
 **Security Operations:** security@isora.com.co  
 **General Contact:** contact@isora.com.co  
-**Revision:** 1.2.0  
+**Revision:** 3.0.0  
 **Status:** Production  
 
 ---
@@ -14,11 +14,11 @@ Security updates are provided for the following active revisions:
 
 | Component | Supported Revision | Status |
 |---|---|---|
-| `dmz` | 1.0.x | :white_check_mark: Active / Supported |
-| `gateway` | 1.2.x | :white_check_mark: Active / Supported |
-| `database` | 1.4.x | :white_check_mark: Active / Supported |
-| Platform Baseline | 1.x | :white_check_mark: Supported |
-| Older releases | < 1.0 | :x: Unsupported |
+| `dmz` | 2.0.x | :white_check_mark: Active / Supported |
+| `gateway` (`unique-org`) | 3.0.x | :white_check_mark: Active / Supported |
+| `database` | 2.1.x | :white_check_mark: Active / Supported |
+| Platform Baseline | 3.0.x | :white_check_mark: Supported |
+| Older releases | < 2.0 | :x: Unsupported |
 
 The current revision of each component is declared in the header and Document Control table of its respective `docker-compose.yml` and `README.md`. Consumers are expected to track the current revisions of the repository.
 
@@ -75,22 +75,23 @@ The following timeline is committed on a best-effort basis:
 
 ### 5.1 In scope
 
-- Configuration errors in the `docker-compose.yml` files of any component.
-- Multi-organization tenant isolation weaknesses, lateral movement vectors, or cross-tunnel leakage in `gateway/`.
-- Weaknesses in network topology allowing a container to reach a network or host interface it is not attached to.
+- Configuration errors in the `docker-compose.yml` files of any component or bypass of explicit scenario `profiles:`.
+- Multi-organization tenant isolation weaknesses, lateral movement vectors across Linux network namespaces, or `DOCKER-USER` kernel firewall bypasses (`scripts/stratum-firewall.sh`).
+- Gatekeeper whitelist bypasses (`X-Stratum-Upstream` / `X-Stratum-Port` injection or `stratum_applications` access to `:8080` or NPM `:81`).
+- Weaknesses in network topology allowing a container to reach a network or host interface it is not attached to (`0.0.0.0` exposure or `NPM_ADMIN_BIND` outside loopback/Tailscale `100.64.0.0/10`).
 - Capability or permission configurations that exceed the minimum required by upstream images (`cap_drop`, `cap_add`, `no-new-privileges`).
 - Hardcoded credentials or secrets in version-controlled configurations.
 - Weaknesses in the Layer 4 boundary client configuration under `database/nginx/`.
-- Vulnerabilities introduced by this orchestration pattern that would not exist in standard Docker setups.
 
 ### 5.2 Out of scope
 
-- Vulnerabilities in upstream container images (`postgres`, `mongo`, `redis`, `nginx`, `alpine`, `cloudflared`, `jc21/nginx-proxy-manager`). Report these upstream.
+- Vulnerabilities in upstream container images (`postgres`, `mongo`, `valkey`, `nginx`, `alpine`, `cloudflared`, `jc21/nginx-proxy-manager`; note nominative compatibility references to Redis®). Report these upstream.
 - Vulnerabilities in the Docker Engine or Docker Compose daemon.
 - Vulnerabilities in Cloudflare infrastructure or edge protocols.
+- Application-to-application lateral risk within the same shared organization (`multi-org`) or `stratum_applications` (`unique-org`) namespace when the operator chooses shared standard profiles instead of `*-dedicated` profiles (governed by Shared Responsibility — see README).
 - Social engineering attacks against infrastructure operators.
 - Denial-of-service attacks that require root or physical host-level access.
-- Vulnerabilities in host-level OS configuration (firewall, SSH, kernel).
+- Host-level OS misconfigurations outside `scripts/stratum-firewall.sh`.
 
 ---
 
@@ -124,6 +125,6 @@ Security research conducted in good faith against a deployment of `stratum-core`
 |---|---|
 | Repository | `stratum-core` |
 | Contact | security@isora.com.co (General: contact@isora.com.co) |
-| Revision | 1.2.0 |
+| Revision | 3.0.0 |
 | Status | Production |
 | Classification | Public Security Policy |
