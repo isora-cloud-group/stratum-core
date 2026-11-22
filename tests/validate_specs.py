@@ -54,47 +54,65 @@ class ComposeValidator:
         return env
 
     def evaluate_expression(self, expr, env):
-        if ":?" in expr:
-            var_name, err = expr.split(":?", 1)
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(:\?|\?|:-|-|:\+|\+)?(.*)$", expr, re.DOTALL)
+        if not m:
+            return env.get(expr, "")
+        var_name, op, rest = m.group(1), m.group(2), m.group(3)
+        if op is None:
+            return env.get(var_name, "")
+        if op == ":?":
             val = env.get(var_name, "")
             if not val:
-                self.errors.append(f"Missing required variable '{var_name}': {err}")
+                self.errors.append(f"Missing required variable '{var_name}': {rest}")
                 return "ERROR_MISSING"
             return val
-        elif "? " in expr or (("?" in expr) and not expr.startswith("?")):
-            parts = expr.split("?", 1)
-            var_name, err = parts[0], parts[1]
+        if op == "?":
             if var_name not in env:
-                self.errors.append(f"Unset required variable '{var_name}': {err}")
+                self.errors.append(f"Unset required variable '{var_name}': {rest}")
                 return "ERROR_UNSET"
             return env[var_name]
-        elif ":-" in expr:
-            var_name, default_val = expr.split(":-", 1)
-            default_val = self.expand_nested(default_val, env)
+        if op == ":-":
             val = env.get(var_name, "")
-            return val if val else default_val
-        elif "-" in expr:
-            var_name, default_val = expr.split("-", 1)
-            default_val = self.expand_nested(default_val, env)
-            return env.get(var_name, default_val)
+            return val if val else self.expand_nested(rest, env)
+        if op == "-":
+            if var_name in env:
+                return env[var_name]
+            return self.expand_nested(rest, env)
+        if op == ":+":
+            return self.expand_nested(rest, env) if env.get(var_name, "") else ""
+        if op == "+":
+            return self.expand_nested(rest, env) if var_name in env else ""
         return env.get(expr, "")
 
     def expand_nested(self, text, env):
-        pattern = re.compile(r"\$\{([^{}]+)\}")
-        while pattern.search(text):
-            text = pattern.sub(lambda m: self.evaluate_expression(m.group(1), env), text)
-        return text
+        out = []
+        i = 0
+        n = len(text)
+        while i < n:
+            if text.startswith("$$", i):
+                out.append("$")
+                i += 2
+                continue
+            if text.startswith("${", i):
+                depth = 1
+                j = i + 2
+                while j < n and depth > 0:
+                    if text[j] == "{":
+                        depth += 1
+                    elif text[j] == "}":
+                        depth -= 1
+                    j += 1
+                if depth == 0:
+                    expr = text[i + 2 : j - 1]
+                    out.append(self.evaluate_expression(expr, env))
+                    i = j
+                    continue
+            out.append(text[i])
+            i += 1
+        return "".join(out)
 
     def expand_compose_content(self, raw_content, env):
-        pattern = re.compile(r"\$\{([^{}]+)\}")
-        prev = ""
-        expanded = raw_content
-        depth = 0
-        while prev != expanded and depth < 5:
-            prev = expanded
-            expanded = pattern.sub(lambda m: self.evaluate_expression(m.group(1), env), prev)
-            depth += 1
-        return expanded
+        return self.expand_nested(raw_content, env)
 
     def validate(self):
         compose_path = os.path.join(self.repo_dir, "docker-compose.yml")
