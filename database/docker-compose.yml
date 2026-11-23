@@ -110,6 +110,8 @@ services:
       com.stratum-core.role: "relational-engine"
       com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "core-db"
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d$$POSTGRES_DB"]
@@ -167,6 +169,8 @@ services:
       com.stratum-core.role: "keyfile-bootstrap"
       com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "core-db-init"
 
   # --------------------------------------------------------------------------
   # 2b. Document Engine (MongoDB)
@@ -231,6 +235,8 @@ services:
       com.stratum-core.role: "document-engine"
       com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "core-db"
 
     healthcheck:
       test: ["CMD-SHELL", "mongosh --host $$(hostname) --port 27017 --eval 'db.adminCommand({ping:1}).ok' --quiet | grep -q 1"]
@@ -311,6 +317,8 @@ services:
       com.stratum-core.role: "replicaset-bootstrap"
       com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "core-db-init"
 
   # --------------------------------------------------------------------------
   # 4. Layer 4 TCP Stream Boundary Proxy (Nginx)
@@ -321,12 +329,16 @@ services:
     container_name: stratum-database-nginx
     init: true
 
-    entrypoint: ["nginx", "-g", "daemon off;"]
+    environment:
+      TZ: ${TZ:-America/Bogota}
+      NPM_DMZ_IP: ${NPM_DMZ_IP:?NPM_DMZ_IP must be set in .env (typically 10.201.0.10)}
+
+    entrypoint: ["/bin/sh", "-c", "envsubst '$$NPM_DMZ_IP' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"]
 
     user: "101:101"
 
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
 
     networks:
       database_internal:
@@ -370,6 +382,8 @@ services:
       com.stratum-core.role: "boundary-client"
       com.stratum-core.revision: "2.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "l4-proxy"
 
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:8080/healthz || wget -qO- http://localhost:8080/healthz || exit 1"]
@@ -381,10 +395,16 @@ services:
 
 networks:
   database_internal:
-    name: stratum_database_internal
+    name: ${STRATUM_BLIND_NETWORK:-stratum_database_internal}
     driver: bridge
     internal: true
     enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${STRATUM_BLIND_SUBNET:-10.201.0.192/28}
+    labels:
+      stratum.org: "core"
+      stratum.role: "blind"
 
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}

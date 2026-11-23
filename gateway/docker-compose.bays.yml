@@ -1,0 +1,8 @@
+# ============================================================================
+# STRATUM-CORE — Gateway Per-Organization Bays Override
+# Auto-managed by `stratum-cli` (`stratum org create`, `stratum org delete`,
+# `stratum doctor --reconcile`).
+# Merged via `COMPOSE_FILE=docker-compose.yml:docker-compose.bays.yml` or `-f`.
+# ============================================================================
+services:
+  npm: {}

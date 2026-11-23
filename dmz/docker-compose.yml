@@ -17,38 +17,30 @@
 # This component does not host business services. It exists solely to
 # provision and maintain the shared Docker network `stratum_dmz`
 # (`internal: true`), which serves as the air-gapped convergence boundary
-# between the access layer (`gateway` / organization routers) and the
+# between central `gateway` (NPM), `stratum-org` routers, and the
 # Layer 4 persistence proxy (`database`).
 #
-# Docker Compose does not permit declaring a network without at least one
-# service attached to it. Therefore, a minimal anchor container is used to
-# keep `stratum_dmz` alive. The anchor executes no application logic,
-# exposes no ports, and has no outbound connectivity (`internal: true`).
-# External egress networks (`stratum_egress` and optional `stratum_outbound`)
+# `stratum_dmz` reserves fixed IPs (e.g. `NPM_DMZ_IP=10.201.0.10`) below `.32`
+# by setting `ip_range: 10.201.0.32/27` inside `10.201.0.0/26`.
+# External NAT networks (`stratum_tunnel` and optional `stratum_outbound`)
 # are provisioned idempotently via `../scripts/init-core-networks.sh` with
-# `enable_icc=false` and zero anchor containers so that egress cardinality
-# remains strictly controlled.
+# `enable_icc=false` and zero dummy anchor containers.
 #
 # ----------------------------------------------------------------------------
-# 2. NETWORK TOPOLOGY
+# 2. DEPLOYMENT ORDER
 # ----------------------------------------------------------------------------
-#   stratum_dmz (bridge, internal: true, ipv6 disabled)
-#     Shared Demilitarized Zone. Consumed by gateway, stratum-org, and
-#     database via `external: true`. Zero internet egress.
-#
-# ----------------------------------------------------------------------------
-# 3. DEPLOYMENT ORDER
-# ----------------------------------------------------------------------------
-#   1. ../scripts/init-core-networks.sh  -> provisions stratum_egress (+ optional outbound)
-#   2. dmz/                              -> provisions stratum_dmz (internal: true)
-#   3. database/                         -> consumes stratum_dmz
-#   4. gateway/ (--profile unique-org)   -> or stratum-org (multi-org)
+#   0. ../scripts/init-core-networks.sh  -> provisions stratum_tunnel (+ optional outbound)
+#   1. dmz/                              -> provisions stratum_dmz (internal: true)
+#   2. database/                         -> consumes stratum_dmz
+#   3. gateway/                          -> connects NPM (`NPM_DMZ_IP=10.201.0.10`) + bay override
+#   4. stratum-org/tunnel + stratum-org  -> per-org cloudflared bay, router & Valkey ACL
+#   5. Tier 3 workloads                  -> `--profile delegated | isolated | test`
 #
 # Deploying a consumer before this component results in the error:
 #   network stratum_dmz declared as external, but could not be found.
 #
 # ----------------------------------------------------------------------------
-# 4. SECURITY CONTROLS
+# 3. SECURITY CONTROLS
 # ----------------------------------------------------------------------------
 #   - Execution as unprivileged user (UID/GID 65534).
 #   - Immutable root filesystem (read_only: true).
@@ -61,11 +53,10 @@
 #   - Structured log rotation (10 MB × 3 files, compressed).
 #
 # ----------------------------------------------------------------------------
-# 5. MAINTENANCE
+# 4. MAINTENANCE
 # ----------------------------------------------------------------------------
-#   - Base image pinned by version. Digest pinning is recommended for
-#     regulated environments.
-#   - Update procedure: scripts/update.sh (monthly, cron-scheduled).
+#   - Base image pinned by version in `.env`. Digest pinning is recommended
+#     for regulated environments.
 #
 # ----------------------------------------------------------------------------
 # 6. REFERENCES
@@ -144,8 +135,10 @@ services:
       com.stratum-core.repository: "stratum-core"
       com.stratum-core.component: "dmz"
       com.stratum-core.role: "network-anchor"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "dmz-anchor"
 
 networks:
   stratum_dmz:
@@ -155,4 +148,8 @@ networks:
     enable_ipv6: false
     ipam:
       config:
-        - subnet: ${STRATUM_DMZ_SUBNET:-172.16.0.0/24}
+        - subnet: ${STRATUM_DMZ_SUBNET:-10.201.0.0/26}
+          ip_range: ${STRATUM_DMZ_IP_RANGE:-10.201.0.32/27}
+    labels:
+      stratum.org: "core"
+      stratum.role: "dmz"
