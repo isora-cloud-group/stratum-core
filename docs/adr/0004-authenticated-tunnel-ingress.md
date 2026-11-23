@@ -1,8 +1,6 @@
 # ADR-0004: Authenticated Edge Tunnels with Zero Host Port Exposure
 
-> **`[UPDATED BY ADR-0006 & ADR-0007]`:** *The perimeter ingress principle transitions formally to **«Zero Public Ports»** (strict prohibition of `0.0.0.0` bindings), admitting audited exceptions strictly for `NPM_ADMIN_BIND` (loopback, Tailscale `100.64.0.0/10`, or tunnel-only override in `unique-org`) and loopback `127.0.0.1` in `standalone` development mode. See [ADR-0006](0006-five-scenarios-and-unique-org-gatekeeper.md) and [ADR-0007](0007-zero-public-ports-and-admin-bind-exceptions.md).*
-
-* **Status:** Accepted (Amended by [ADR-0006](0006-five-scenarios-and-unique-org-gatekeeper.md) and [ADR-0007](0007-zero-public-ports-and-admin-bind-exceptions.md))
+* **Status:** Accepted
 * **Deciders:** Sandra Gabriela Puerto Torres
 * **Date:** 2026-10
 * **Technical Domain:** Edge Ingress & Network Perimeter

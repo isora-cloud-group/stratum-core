@@ -30,23 +30,25 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
 
-      - name: Validate Bash Scripts Syntax
+      - name: Validate Bash Scripts Syntax & ShellCheck
         run: |
           for s in scripts/init-core-networks.sh scripts/stratum-firewall.sh scripts/verify-isolation.sh; do
             bash -n "$s"
           done
+          docker run --rm -v "$PWD:/repo:ro" -w /repo koalaman/shellcheck:stable -S style \
+            scripts/init-core-networks.sh scripts/stratum-firewall.sh scripts/verify-isolation.sh
 
   validate-compose:
-    name: Docker Compose & Variable Enforcement Validation
+    name: Docker Compose & Variable Parity Validation
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Run Pure-Python Specification Validator
+      - name: Run Pure-Python Specification & Env Parity Validator
         run: |
           PY_BIN=$(command -v python3 || command -v python)
-          "$PY_BIN" tests/validate_specs.py
+          "$PY_BIN" tests/validate_specs.py --core-only
 
       - name: Validate dmz/docker-compose.yml
         run: |
@@ -55,21 +57,11 @@ jobs:
           docker compose --env-file .env.ci config --quiet
           rm -f .env.ci
 
-      - name: Validate gateway/docker-compose.yml (unique-org & tunnel-admin)
+      - name: Validate gateway/docker-compose.yml merged with docker-compose.bays.yml
         run: |
           cd gateway
           cp .env.example .env.ci
-          docker compose --env-file .env.ci config --quiet
-          docker compose --env-file .env.ci --profile unique-org config --quiet
-          docker compose --env-file .env.ci -f docker-compose.yml -f docker-compose.tunnel-admin.yml --profile unique-org config --quiet
-          rm -f .env.ci
-
-      - name: Validate applications/docker-compose.yml (unique-org)
-        run: |
-          cd applications
-          cp .env.example .env.ci
-          docker compose --env-file .env.ci config --quiet
-          docker compose --env-file .env.ci --profile unique-org config --quiet
+          docker compose --env-file .env.ci -f docker-compose.yml -f docker-compose.bays.yml config --quiet
           rm -f .env.ci
 
       - name: Validate database/docker-compose.yml & Mandatory Credentials
@@ -92,6 +84,14 @@ jobs:
             rm -f .env.ci
             exit 1
           fi
+
+          cp .env.example .env.ci
+          sed -i 's/^NPM_DMZ_IP=.*/NPM_DMZ_IP=/' .env.ci
+          if docker compose --env-file .env.ci config >/dev/null 2>&1; then
+            echo "Error: database compose succeeded when NPM_DMZ_IP was empty!"
+            rm -f .env.ci
+            exit 1
+          fi
           rm -f .env.ci
 
   security-audit:
@@ -110,40 +110,38 @@ jobs:
 
       - name: Verify Zero Public Ports (0.0.0.0 prohibited)
         run: |
-          if grep -rnE '^\s*-\s*["'\'']?0\.0\.0\.0:' dmz/ gateway/ database/ applications/; then
+          if grep -rnE '^\s*-\s*["'\'']?0\.0\.0\.0:' dmz/ gateway/ database/; then
             echo "Error: Public 0.0.0.0 port binding detected!"
             exit 1
           fi
-          if grep -E '^\s*ports:' dmz/docker-compose.yml database/docker-compose.yml applications/docker-compose.yml; then
-            echo "Error: Host ports directive found in dmz, database, or applications tier!"
+          if grep -E '^\s*ports:' dmz/docker-compose.yml database/docker-compose.yml; then
+            echo "Error: Host ports directive found in dmz or database tier!"
             exit 1
           fi
 
-      - name: "Verify Blind Internal Networks (internal: true) & No external+internal Mix"
+      - name: "Verify Blind Internal Networks & L2 Admin Isolation"
         run: |
           grep -q 'internal: true' dmz/docker-compose.yml
           grep -q 'internal: true' database/docker-compose.yml
-          grep -q 'internal: true' gateway/docker-compose.yml
-          grep -q 'internal: true' applications/docker-compose.yml
+          grep -q 'com.docker.network.bridge.enable_icc: "false"' gateway/docker-compose.yml
+          grep -q 'com.docker.network.bridge.enable_ip_masquerade: "false"' gateway/docker-compose.yml
 
       - name: Verify Capability Dropping & Privilege Escalation Block
         run: |
-          for file in dmz/docker-compose.yml gateway/docker-compose.yml database/docker-compose.yml applications/docker-compose.yml; do
+          for file in dmz/docker-compose.yml gateway/docker-compose.yml database/docker-compose.yml; do
             grep -q 'cap_drop:' "$file"
             grep -q -- '- ALL' "$file"
             grep -q 'no-new-privileges:true' "$file"
           done
 
-      - name: Verify Nginx Proxy Configurations (Database L4 & Unique-Org Gatekeeper)
+      - name: Verify Rendered Database L4 Nginx Config & NPM Deny Rule
         run: |
           docker run --rm \
-            -v "$PWD/database/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
-            nginx:1.28-alpine nginx -t
-
-          docker run --rm \
-            -e STRATUM_DMZ_SUBNET=172.16.0.0/24 \
-            -v "$PWD/applications/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
-            nginx:1.28-alpine sh -c "envsubst '\$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf"
+            -e NPM_DMZ_IP=10.201.0.10 \
+            -v "$PWD/database/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            --entrypoint /bin/sh \
+            nginx:1.28-alpine \
+            -c "envsubst '\$NPM_DMZ_IP' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && grep -q 'deny 10.201.0.10;' /tmp/nginx.conf && nginx -t -c /tmp/nginx.conf"
 
       - name: Vulnerability Scan on Core Images (Trivy)
         run: |
@@ -153,7 +151,7 @@ jobs:
           docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress mongo:8.0
 
   docker-smoke-test:
-    name: Isolated DMZ, L4 Proxy & Unique-Org Gatekeeper Smoke Test
+    name: Isolated DMZ & Database L4 Proxy Deny NPM Smoke Test
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [lint-and-secrets, validate-compose, security-audit]
     env:
@@ -162,17 +160,14 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Test Internal DMZ, L4 Proxy & Gatekeeper Whitelist/403 Barrier
+      - name: Test Internal DMZ Health & L4 Proxy Deny NPM IP Barrier
         run: |
           DMZ_NET="stratum_dmz_${SMOKE_ID}"
           DB_INT_NET="stratum_db_int_${SMOKE_ID}"
-          APPS_NET="stratum_apps_${SMOKE_ID}"
           PROXY_NAME="stratum-db-nginx-${SMOKE_ID}"
-          GK_NAME="stratum-gk-${SMOKE_ID}"
 
-          docker network create --internal --subnet 172.28.10.0/24 "$DMZ_NET"
+          docker network create --internal --subnet 172.28.10.0/24 --ip-range 172.28.10.128/25 "$DMZ_NET"
           docker network create --internal "$DB_INT_NET"
-          docker network create --internal --subnet 172.28.20.0/24 "$APPS_NET"
 
           docker run -d \
             --name "$PROXY_NAME" \
@@ -181,40 +176,24 @@ jobs:
             --tmpfs "/var/cache/nginx:size=64m,mode=0777,uid=101,gid=101,nosuid,nodev,noexec" \
             --tmpfs "/var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec" \
             --tmpfs "/tmp:size=16m,mode=1777,nosuid,nodev,noexec" \
-            -v "$PWD/database/nginx/nginx.conf:/etc/nginx/nginx.conf:ro" \
-            --entrypoint nginx \
-            nginx:1.28-alpine -g "daemon off;"
-          docker network connect "$DMZ_NET" "$PROXY_NAME"
-
-          docker run -d \
-            --name "$GK_NAME" \
-            --network "$DMZ_NET" \
-            --read-only --user "101:101" --cap-drop ALL --security-opt no-new-privileges:true \
-            --tmpfs "/var/cache/nginx:size=64m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec" \
-            --tmpfs "/var/run:size=8m,mode=0755,uid=101,gid=101,nosuid,nodev,noexec" \
-            --tmpfs "/tmp:size=16m,mode=1777,nosuid,nodev,noexec" \
-            -e STRATUM_DMZ_SUBNET=172.28.10.0/24 \
-            -v "$PWD/applications/gatekeeper/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
+            -e NPM_DMZ_IP=172.28.10.10 \
+            -v "$PWD/database/nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro" \
             --entrypoint /bin/sh \
-            nginx:1.28-alpine -c "envsubst '\$STRATUM_DMZ_SUBNET' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"
-          docker network connect "$APPS_NET" "$GK_NAME"
-          sleep 3
+            nginx:1.28-alpine -c "envsubst '\$NPM_DMZ_IP' < /etc/nginx/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"
+          docker network connect --ip 172.28.10.20 "$DMZ_NET" "$PROXY_NAME"
+          sleep 2
 
           HEALTH=$(docker exec "$PROXY_NAME" curl -fsS http://127.0.0.1:8080/healthz)
           [ "$HEALTH" = "ok" ]
-          GK_HEALTH=$(docker exec "$GK_NAME" curl -fsS http://127.0.0.1:8081/healthz)
-          [ "$GK_HEALTH" = "ok" ]
 
-          # Probe from DMZ client: non-app upstream must return 400
-          CODE_BAD=$(docker run --rm --network "$DMZ_NET" curlimages/curl:8.11.0 -s -o /dev/null -w "%{http_code}" -H "X-Stratum-Upstream: npm" "http://${GK_NAME}:8080/")
-          [ "$CODE_BAD" = "400" ]
-
-          # Probe from stratum_applications client: must return 403 Forbidden
-          CODE_APPS=$(docker run --rm --network "$APPS_NET" curlimages/curl:8.11.0 -s -o /dev/null -w "%{http_code}" -H "X-Stratum-Upstream: app-demo" "http://${GK_NAME}:8080/")
-          [ "$CODE_APPS" = "403" ]
+          # Simulate Central NPM probing L4 database port 5432 from NPM_DMZ_IP (must be dropped)
+          if docker run --rm --network "$DMZ_NET" --ip 172.28.10.10 alpine:3.21 sh -c "nc -z -w 3 172.28.10.20 5432"; then
+            echo "Error: L4 database proxy accepted TCP connection from denied NPM_DMZ_IP!"
+            exit 1
+          fi
 
       - name: Cleanup Isolated Smoke Resources
         if: always()
         run: |
-          docker rm -f "stratum-db-nginx-${SMOKE_ID}" "stratum-gk-${SMOKE_ID}" 2>/dev/null || true
-          docker network rm "stratum_dmz_${SMOKE_ID}" "stratum_db_int_${SMOKE_ID}" "stratum_apps_${SMOKE_ID}" 2>/dev/null || true
+          docker rm -f "stratum-db-nginx-${SMOKE_ID}" 2>/dev/null || true
+          docker network rm "stratum_dmz_${SMOKE_ID}" "stratum_db_int_${SMOKE_ID}" 2>/dev/null || true

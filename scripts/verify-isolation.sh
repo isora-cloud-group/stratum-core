@@ -6,29 +6,25 @@
 # License: Apache License, Version 2.0 (Apache-2.0)
 # ============================================================================
 # Runs live PASS/FAIL checks against active Stratum Docker networks,
-# containers, port bindings, gatekeeper header whitelists, and DOCKER-USER rules.
+# containers, Zero Public Ports invariants, org bays, L4 boundaries, and
+# host DOCKER-USER kernel firewall rules.
 # Usage:
-#   ./scripts/verify-isolation.sh [--mode unique-org|multi-org|auto] [--app-container <name>]
+#   ./scripts/verify-isolation.sh [--app-container <name>]
 # ============================================================================
 
 set -euo pipefail
 
-MODE="auto"
 APP_CONTAINER=""
 FAIL_COUNT=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --mode)
-            MODE="${2:-auto}"
-            shift 2
-            ;;
         --app-container)
             APP_CONTAINER="${2:-}"
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $0 [--mode unique-org|multi-org|auto] [--app-container <name>]"
+            echo "Usage: $0 [--app-container <name>]"
             exit 0
             ;;
         *)
@@ -44,8 +40,8 @@ info() { echo "[INFO] $1"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 1. Verify internal:true flags on core internal networks
-for net in stratum_dmz stratum_database_internal stratum_gateway_internal stratum_applications; do
+# 1. Verify internal:true flag on fixed core internal networks & discovered org/app nets
+for net in stratum_dmz stratum_database_internal; do
     if docker network inspect "$net" >/dev/null 2>&1; then
         is_int="$(docker network inspect "$net" --format '{{.Internal}}')"
         if [ "$is_int" = "true" ]; then
@@ -54,19 +50,30 @@ for net in stratum_dmz stratum_database_internal stratum_gateway_internal stratu
             fail "Network '${net}' has Internal=${is_int} (expected true)"
         fi
     else
-        info "Network '${net}' not present in current mode"
+        info "Network '${net}' not present yet"
     fi
 done
 
-# 2. Verify egress & outbound enable_icc=false and membership
-if docker network inspect stratum_egress >/dev/null 2>&1; then
-    icc="$(docker network inspect stratum_egress --format '{{index .Options "com.docker.network.bridge.enable_icc"}}')"
-    members="$(docker network inspect stratum_egress --format '{{range .Containers}}{{.Name}} {{end}}' | xargs || true)"
-    count="$(echo "$members" | wc -w | tr -d ' ')"
+for role in bay org_internal app_internal; do
+    while IFS= read -r net; do
+        [ -z "$net" ] && continue
+        is_int="$(docker network inspect "$net" --format '{{.Internal}}')"
+        if [ "$is_int" = "true" ]; then
+            pass "Labeled network '${net}' (${role}) is internal: true"
+        else
+            fail "Labeled network '${net}' (${role}) has Internal=${is_int} (expected true)"
+        fi
+    done < <(docker network ls --filter "label=stratum.role=${role}" --format '{{.Name}}')
+done
+
+# 2. Verify stratum_tunnel & stratum_outbound enable_icc=false and membership
+if docker network inspect stratum_tunnel >/dev/null 2>&1; then
+    icc="$(docker network inspect stratum_tunnel --format '{{index .Options "com.docker.network.bridge.enable_icc"}}')"
+    members="$(docker network inspect stratum_tunnel --format '{{range .Containers}}{{.Name}} {{end}}' | xargs || true)"
     if [ "$icc" = "false" ]; then
-        pass "stratum_egress has enable_icc=false"
+        pass "stratum_tunnel has enable_icc=false"
     else
-        fail "stratum_egress enable_icc=${icc} (expected false)"
+        fail "stratum_tunnel enable_icc=${icc} (expected false)"
     fi
     non_cf=0
     for m in $members; do
@@ -76,60 +83,71 @@ if docker network inspect stratum_egress >/dev/null 2>&1; then
         esac
     done
     if [ "$non_cf" -eq 0 ]; then
-        pass "stratum_egress contains only cloudflared member(s): [${members:-none}]"
+        pass "stratum_tunnel contains only cloudflared agent(s): [${members:-none}]"
     else
-        fail "stratum_egress contains non-cloudflared container(s): [${members}]"
-    fi
-    if [ "$MODE" = "unique-org" ]; then
-        if [ "$count" -eq 1 ]; then
-            pass "unique-org: stratum_egress has exact cardinality 1 (${members})"
-        else
-            fail "unique-org: stratum_egress has ${count} container(s), expected 1 (${members})"
-        fi
+        fail "stratum_tunnel contains non-cloudflared container(s): [${members}]"
     fi
 else
-    info "stratum_egress not active"
-fi
-
-if docker network inspect stratum_gateway_internal >/dev/null 2>&1; then
-    gw_members="$(docker network inspect stratum_gateway_internal --format '{{range .Containers}}{{.Name}} {{end}}' | xargs || true)"
-    gw_count="$(echo "$gw_members" | wc -w | tr -d ' ')"
-    if [ "$gw_count" -le 2 ]; then
-        pass "gateway_internal cardinality <= 2 (${gw_count}: ${gw_members})"
-    else
-        fail "gateway_internal has ${gw_count} members (${gw_members}), expected <= 2"
-    fi
+    info "stratum_tunnel not active"
 fi
 
 if docker network inspect stratum_outbound >/dev/null 2>&1; then
+    icc_out="$(docker network inspect stratum_outbound --format '{{index .Options "com.docker.network.bridge.enable_icc"}}')"
     out_members="$(docker network inspect stratum_outbound --format '{{range .Containers}}{{.Name}} {{end}}' | xargs || true)"
+    if [ "$icc_out" = "false" ]; then
+        pass "stratum_outbound has enable_icc=false"
+    else
+        fail "stratum_outbound enable_icc=${icc_out} (expected false)"
+    fi
     bad_out=0
     for m in $out_members; do
         case "$m" in
-            *postgres*|*mongo*|*valkey*|*redis*|*cloudflared*|*tunnel*) bad_out=1 ;;
+            *postgres*|*mongo*|*valkey*|*redis*|*cloudflared*|*tunnel*|*npm*) bad_out=1 ;;
         esac
     done
     if [ "$bad_out" -eq 0 ]; then
-        pass "stratum_outbound contains zero DB/cache engines and zero cloudflared"
+        pass "stratum_outbound contains zero DB/cache/tunnel/NPM containers"
     else
-        fail "stratum_outbound contains forbidden engine or tunnel: ${out_members}"
+        fail "stratum_outbound contains forbidden container: ${out_members}"
     fi
 fi
 
-# 3. Verify Zero Public Ports (no 0.0.0.0 / ::) and NPM bind IP range
-running_ids="$(docker ps -q)"
+# 3. Verify per-org bay isolation (max 2 members: tunnel agent + central NPM)
+while IFS= read -r bay; do
+    [ -z "$bay" ] && continue
+    bay_members="$(docker network inspect "$bay" --format '{{range .Containers}}{{.Name}} {{end}}' | xargs || true)"
+    bay_count="$(echo "$bay_members" | wc -w | tr -d ' ')"
+    has_npm=0
+    unexpected=0
+    for m in $bay_members; do
+        case "$m" in
+            stratum-gateway-npm) has_npm=1 ;;
+            *cloudflared*|*stratum-tunnel-*) ;;
+            *) unexpected=1 ;;
+        esac
+    done
+    if [ "$unexpected" -eq 0 ] && [ "$bay_count" -eq 2 ] && [ "$has_npm" -eq 1 ]; then
+        pass "Bay '${bay}' intact with 2 members (${bay_members})"
+    elif [ "$unexpected" -ne 0 ]; then
+        fail "Bay '${bay}' contains unexpected container(s): ${bay_members}"
+    else
+        fail "Bay '${bay}' membership incomplete (count=${bay_count}: ${bay_members}); run stratum doctor --reconcile"
+    fi
+done < <(docker network ls --filter "label=stratum.role=bay" --format '{{.Name}}')
+
+# 4. Verify Zero Public Ports (no 0.0.0.0 / ::) and permitted bind IP exceptions
+mapfile -t running_ids < <(docker ps -q)
 pub_bad=0
-if [ -n "$running_ids" ]; then
+if [ "${#running_ids[@]}" -gt 0 ]; then
     while IFS= read -r line; do
         [ -z "$line" ] && continue
         cname="${line%%|*}"
         ports_str="${line#*|}"
         [ -z "$ports_str" ] && continue
-        if echo "$ports_str" | grep -qE '(^|, )0\.0\.0\.0:|:::' ; then
+        if echo "$ports_str" | grep -qE '(^|[[:space:]])(0\.0\.0\.0|\[::\]|:::)' ; then
             fail "Container '${cname}' exposes public interface (0.0.0.0 or ::): ${ports_str}"
             pub_bad=1
         elif echo "$cname" | grep -q "stratum-gateway-npm"; then
-            # Allow 127.0.0.1 / ::1 / 100.64.0.0/10 (Tailscale CGNAT 100.64..127.x)
             bind_ip="$(echo "$ports_str" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+|\[::1\]' | head -n 1 || true)"
             if [ "$bind_ip" = "127.0.0.1" ] || [ "$bind_ip" = "[::1]" ]; then
                 pass "NPM admin bound safely to loopback (${bind_ip})"
@@ -139,21 +157,22 @@ if [ -n "$running_ids" ]; then
                 fail "NPM admin bind '${bind_ip}' is outside loopback and Tailscale 100.64.0.0/10"
             fi
         fi
-    done < <(docker inspect --format '{{.Name}}|{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{(index $conf 0).HostIp}}:{{(index $conf 0).HostPort}} {{end}}{{end}}' $running_ids)
+    done < <(docker inspect --format '{{.Name}}|{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{(index $conf 0).HostIp}}:{{(index $conf 0).HostPort}} {{end}}{{end}}' "${running_ids[@]}")
 fi
 if [ "$pub_bad" -eq 0 ]; then
     pass "Zero containers publishing on 0.0.0.0 / ::"
 fi
 
-# 4. Verify persistence engines never attach to stratum_dmz or stratum_applications
-for net in stratum_dmz stratum_applications; do
+# 5. Verify persistence engines never attach to DMZ, tunnel, outbound, admin, or bays
+mapfile -t bay_nets < <(docker network ls --filter "label=stratum.role=bay" --format '{{.Name}}')
+for net in stratum_dmz stratum_tunnel stratum_outbound stratum_npm_admin_local "${bay_nets[@]}"; do
     if docker network inspect "$net" >/dev/null 2>&1; then
         bad_eng=0
         for m in $(docker network inspect "$net" --format '{{range .Containers}}{{.Name}} {{end}}'); do
             case "$m" in
+                *nginx*|*router*) ;;
                 *postgres*|*mongodb*|*valkey*|*redis*)
-                    # Note: mongodb container names contain 'mongodb'; nginx proxy does not
-                    fail "Persistence engine '${m}' attached to '${net}'"
+                    fail "Persistence engine '${m}' attached directly to '${net}'"
                     bad_eng=1
                     ;;
             esac
@@ -162,24 +181,16 @@ for net in stratum_dmz stratum_applications; do
     fi
 done
 
-# 5. Live app isolation checks if --app-container provided
+# 6. Live app isolation probe if --app-container provided
 if [ -n "$APP_CONTAINER" ] && docker inspect "$APP_CONTAINER" >/dev/null 2>&1; then
-    if docker exec "$APP_CONTAINER" sh -c 'getent hosts stratum-gateway-cloudflared >/dev/null 2>&1 || getent hosts cloudflared >/dev/null 2>&1'; then
-        fail "App '${APP_CONTAINER}' can resolve cloudflared DNS"
+    if docker exec "$APP_CONTAINER" sh -c 'getent hosts cloudflared >/dev/null 2>&1 || getent hosts stratum-gateway-npm >/dev/null 2>&1'; then
+        fail "App '${APP_CONTAINER}' can resolve tunnel or NPM DNS"
     else
-        pass "App '${APP_CONTAINER}' cannot resolve cloudflared DNS"
-    fi
-
-    if docker inspect "$APP_CONTAINER" --format '{{json .NetworkSettings.Networks}}' | grep -q "stratum_applications"; then
-        if docker exec "$APP_CONTAINER" sh -c 'curl -s -o /dev/null -w "%{http_code}" --max-time 3 http://stratum-apps-gatekeeper:8080/ 2>/dev/null | grep -qE "^(403|000)$"'; then
-            pass "App '${APP_CONTAINER}' blocked (403/denied) calling gatekeeper :8080 from stratum_applications"
-        else
-            fail "App '${APP_CONTAINER}' received non-403 HTTP response from gatekeeper :8080"
-        fi
+        pass "App '${APP_CONTAINER}' cannot resolve cloudflared or NPM DNS"
     fi
 fi
 
-# 6. Host DOCKER-USER check
+# 7. Host DOCKER-USER check
 if [ "$(uname -s)" = "Linux" ] && [ "$(id -u)" -eq 0 ]; then
     if "${SCRIPT_DIR}/stratum-firewall.sh" verify; then
         pass "DOCKER-USER kernel firewall rules verified"

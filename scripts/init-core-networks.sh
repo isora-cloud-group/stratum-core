@@ -6,9 +6,8 @@
 # License: Apache License, Version 2.0 (Apache-2.0)
 # Isolation by design, not by discipline.
 # ============================================================================
-# Provisions Docker bridge networks that must exist BEFORE Compose stacks run
-# without attaching unnecessary dummy anchor containers to NAT egress networks:
-#   - stratum_egress   (NAT, enable_icc=false, ONLY cloudflared attaches)
+# Provisions shared external NAT-isolated Docker bridge networks before stacks run:
+#   - stratum_tunnel   (NAT, enable_icc=false, ONLY org cloudflared agents attach)
 #   - stratum_outbound (optional, NAT, enable_icc=false, authorized web apps only)
 # ============================================================================
 
@@ -18,6 +17,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DMZ_ENV="${REPO_ROOT}/dmz/.env"
 DMZ_ENV_EXAMPLE="${REPO_ROOT}/dmz/.env.example"
+
+# Preserve caller-provided overrides across optional sourcing of dmz/.env
+_caller_tunnel_net="${STRATUM_TUNNEL_NETWORK:-}"
+_caller_tunnel_sub="${STRATUM_TUNNEL_SUBNET:-}"
+_caller_outbound_net="${STRATUM_OUTBOUND_NETWORK:-}"
+_caller_outbound_sub="${STRATUM_OUTBOUND_SUBNET:-}"
 
 if [ -f "$DMZ_ENV" ]; then
     set -a
@@ -31,10 +36,10 @@ elif [ -f "$DMZ_ENV_EXAMPLE" ]; then
     set +a
 fi
 
-STRATUM_EGRESS_NETWORK="${STRATUM_EGRESS_NETWORK:-stratum_egress}"
-STRATUM_EGRESS_SUBNET="${STRATUM_EGRESS_SUBNET:-172.30.10.0/24}"
-STRATUM_OUTBOUND_NETWORK="${STRATUM_OUTBOUND_NETWORK:-stratum_outbound}"
-STRATUM_OUTBOUND_SUBNET="${STRATUM_OUTBOUND_SUBNET:-172.30.20.0/24}"
+STRATUM_TUNNEL_NETWORK="${_caller_tunnel_net:-${STRATUM_TUNNEL_NETWORK:-stratum_tunnel}}"
+STRATUM_TUNNEL_SUBNET="${_caller_tunnel_sub:-${STRATUM_TUNNEL_SUBNET:-10.201.0.64/26}}"
+STRATUM_OUTBOUND_NETWORK="${_caller_outbound_net:-${STRATUM_OUTBOUND_NETWORK:-stratum_outbound}}"
+STRATUM_OUTBOUND_SUBNET="${_caller_outbound_sub:-${STRATUM_OUTBOUND_SUBNET:-10.201.0.128/26}}"
 
 WITH_OUTBOUND=false
 for arg in "$@"; do
@@ -52,6 +57,18 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+warn_if_route_overlaps() {
+    local subnet="$1"
+    local prefix="${subnet%%/*}"
+    local octets
+    octets="$(echo "$prefix" | awk -F. '{print $1"."$2}')"
+    if command -v ip >/dev/null 2>&1; then
+        if ip route show 2>/dev/null | grep -qE "(^|[[:space:]])${octets}\."; then
+            echo "[WARN] Existing kernel route detected under '${octets}.x'; verify no overlap with '${subnet}' before deployment." >&2
+        fi
+    fi
+}
 
 ensure_nat_isolated_network() {
     local net_name="$1"
@@ -80,6 +97,8 @@ ensure_nat_isolated_network() {
         return 0
     fi
 
+    warn_if_route_overlaps "$subnet"
+
     docker network create \
         --driver bridge \
         --subnet "$subnet" \
@@ -87,17 +106,18 @@ ensure_nat_isolated_network() {
         --opt "com.docker.network.bridge.enable_ip_masquerade=true" \
         --opt "com.docker.network.bridge.name=${bridge_if}" \
         --label "com.stratum-core.managed-by=init-core-networks" \
-        --label "com.stratum-core.role=${role_label}" \
+        --label "stratum.org=core" \
+        --label "stratum.role=${role_label}" \
         "$net_name" >/dev/null
 
     echo "[+] Created network '${net_name}' (subnet=${subnet}, enable_icc=false, bridge=${bridge_if})."
 }
 
 echo "[*] Bootstrapping Stratum core external kernel-filtered networks..."
-ensure_nat_isolated_network "$STRATUM_EGRESS_NETWORK" "$STRATUM_EGRESS_SUBNET" "br-st-egress" "cloudflare-egress"
+ensure_nat_isolated_network "$STRATUM_TUNNEL_NETWORK" "$STRATUM_TUNNEL_SUBNET" "br-st-tunnel" "tunnel"
 
 if [ "$WITH_OUTBOUND" = "true" ]; then
-    ensure_nat_isolated_network "$STRATUM_OUTBOUND_NETWORK" "$STRATUM_OUTBOUND_SUBNET" "br-st-outbound" "optional-web-outbound"
+    ensure_nat_isolated_network "$STRATUM_OUTBOUND_NETWORK" "$STRATUM_OUTBOUND_SUBNET" "br-st-outbound" "outbound"
 else
     echo "[INFO] Optional outbound network '${STRATUM_OUTBOUND_NETWORK}' skipped (pass --with-outbound to create)."
 fi

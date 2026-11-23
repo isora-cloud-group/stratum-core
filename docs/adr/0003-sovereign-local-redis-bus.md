@@ -1,8 +1,6 @@
 # ADR-0003: Sovereign Local Redis per Tenant instead of Centralized Redis
 
-> **`[SUPERSEDED BY ADR-0005 — See 0005-valkey-in-memory-cache-acl.md]`:** *The canonical in-memory engine has migrated from Redis to **Valkey** (`valkey/valkey:8.1-alpine`, BSD-3-Clause) due to upstream Redis licensing changes (RSALv2/SSPLv1/AGPLv3). All isolation guarantees, memory bounds, read-only filesystem constraints, and command restrictions (`CONFIG`, `MODULE`, `DEBUG`, `SHUTDOWN`, enforced via ACL) remain mandatory under Valkey.*
-
-* **Status:** Superseded in part by [ADR-0005](0005-valkey-in-memory-cache-acl.md)
+* **Status:** Accepted
 * **Deciders:** Sandra Gabriela Puerto Torres
 * **Date:** 2026-10
 * **Technical Domain:** In-Memory Caching, Message Bus & Tenant Isolation
