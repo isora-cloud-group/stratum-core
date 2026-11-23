@@ -22,6 +22,9 @@ VALID_WORKLOAD_PROFILES = {
     "test",
     "outbound",
     "worker",
+    "delegated-worker",
+    "isolated-worker",
+    "test-worker",
 }
 
 LEGACY_PROFILES = {
@@ -261,6 +264,12 @@ class ComposeValidator:
                                 self.errors.append(
                                     f"{fname}: Workload service '{s_name}' has invalid profile(s): {sorted(unknown)}"
                                 )
+                            if self.repo_name in ("stratum-nextcloud", "stratum-overleaf"):
+                                for prof in profs:
+                                    if prof in ("delegated", "delegated-worker"):
+                                        self.errors.append(
+                                            f"{fname}: {self.repo_name} supports only 'isolated' and 'test' modes (found '{prof}' on '{s_name}')"
+                                        )
                     # Invariant 5: Only 'test' workload profile or explicit gateway NPM admin binds host ports
                     if "ports" in s_def and s_def["ports"]:
                         if self.is_workload and profs != ["test"]:
