@@ -9,11 +9,12 @@
 # Applies deterministic egress confinement on Docker NAT subnets via Linux
 # netfilter DOCKER-USER chain (iptables / ip6tables) without altering non-Stratum
 # host workloads:
-#   - stratum_egress   (cloudflared only): 7844 TCP/UDP + authorized DNS;
+#   - stratum_tunnel   (cloudflared only): 7844 TCP/UDP + authorized DNS;
 #                      blocks RFC1918, CGNAT/Tailscale, link-local, loopback,
 #                      multicast, and host local addresses.
 #   - stratum_outbound (optional web only): 80/443 TCP (+ SMTP only when enabled)
 #                      + authorized DNS; blocks all private/host/metadata ranges.
+#   - stratum_npm_admin_local (:81 admin bridge): blocks all outbound initiation.
 #   - IPv6 mirror chains block private/host traffic and default-DROP.
 # ============================================================================
 
@@ -21,17 +22,17 @@ set -euo pipefail
 
 ACTION="${1:-apply}"
 
-STRATUM_EGRESS_SUBNET="${STRATUM_EGRESS_SUBNET:-172.30.10.0/24}"
-STRATUM_OUTBOUND_SUBNET="${STRATUM_OUTBOUND_SUBNET:-172.30.20.0/24}"
-STRATUM_NPM_ADMIN_SUBNET="${STRATUM_NPM_ADMIN_SUBNET:-172.30.13.0/24}"
-STRATUM_EGRESS_DNS_SERVERS="${STRATUM_EGRESS_DNS_SERVERS:-1.1.1.1 1.0.0.1}"
+STRATUM_TUNNEL_SUBNET="${STRATUM_TUNNEL_SUBNET:-10.201.0.64/26}"
+STRATUM_OUTBOUND_SUBNET="${STRATUM_OUTBOUND_SUBNET:-10.201.0.128/26}"
+STRATUM_NPM_ADMIN_SUBNET="${STRATUM_NPM_ADMIN_SUBNET:-10.201.0.208/28}"
+STRATUM_TUNNEL_DNS_SERVERS="${STRATUM_TUNNEL_DNS_SERVERS:-1.1.1.1 1.0.0.1}"
 STRATUM_OUTBOUND_DNS_SERVERS="${STRATUM_OUTBOUND_DNS_SERVERS:-1.1.1.1 1.0.0.1}"
 # Cloudflare Tunnel Edge published anycast IPv4 ranges for port 7844
 STRATUM_CLOUDFLARE_TUNNEL_CIDRS="${STRATUM_CLOUDFLARE_TUNNEL_CIDRS:-198.41.192.0/24 198.41.200.0/24}"
 STRATUM_CLOUDFLARE_TUNNEL_CIDRS_V6="${STRATUM_CLOUDFLARE_TUNNEL_CIDRS_V6:-2606:4700:a8::/48 2606:4700:a0::/48}"
 STRATUM_OUTBOUND_ALLOW_SMTP="${STRATUM_OUTBOUND_ALLOW_SMTP:-false}"
 STRATUM_IPV6_ENABLED="${STRATUM_IPV6_ENABLED:-false}"
-STRATUM_EGRESS_SUBNET_V6="${STRATUM_EGRESS_SUBNET_V6:-}"
+STRATUM_TUNNEL_SUBNET_V6="${STRATUM_TUNNEL_SUBNET_V6:-}"
 STRATUM_OUTBOUND_SUBNET_V6="${STRATUM_OUTBOUND_SUBNET_V6:-}"
 
 PRIVATE_V4_RANGES=(
@@ -114,21 +115,21 @@ apply_rules() {
     # Ensure DOCKER-USER exists (created by Docker daemon; create gracefully if tested pre-boot)
     iptables -N DOCKER-USER 2>/dev/null || true
 
-    # 1. STRATUM-EGRESS (cloudflared only)
-    ensure_chain_v4 "STRATUM-EGRESS"
-    populate_common_blocks_v4 "STRATUM-EGRESS"
-    # Prevent intra-egress container probing even at forward hook
-    iptables -A STRATUM-EGRESS -d "$STRATUM_EGRESS_SUBNET" -j DROP
-    for dns in $STRATUM_EGRESS_DNS_SERVERS; do
-        iptables -A STRATUM-EGRESS -d "$dns" -p udp --dport 53 -j ACCEPT
-        iptables -A STRATUM-EGRESS -d "$dns" -p tcp --dport 53 -j ACCEPT
+    # 1. STRATUM-TUNNEL (org cloudflared agents only)
+    ensure_chain_v4 "STRATUM-TUNNEL"
+    populate_common_blocks_v4 "STRATUM-TUNNEL"
+    # Prevent intra-tunnel probing even at forward hook
+    iptables -A STRATUM-TUNNEL -d "$STRATUM_TUNNEL_SUBNET" -j DROP
+    for dns in $STRATUM_TUNNEL_DNS_SERVERS; do
+        iptables -A STRATUM-TUNNEL -d "$dns" -p udp --dport 53 -j ACCEPT
+        iptables -A STRATUM-TUNNEL -d "$dns" -p tcp --dport 53 -j ACCEPT
     done
     for cf_cidr in $STRATUM_CLOUDFLARE_TUNNEL_CIDRS; do
-        iptables -A STRATUM-EGRESS -d "$cf_cidr" -p udp --dport 7844 -j ACCEPT
-        iptables -A STRATUM-EGRESS -d "$cf_cidr" -p tcp --dport 7844 -j ACCEPT
+        iptables -A STRATUM-TUNNEL -d "$cf_cidr" -p udp --dport 7844 -j ACCEPT
+        iptables -A STRATUM-TUNNEL -d "$cf_cidr" -p tcp --dport 7844 -j ACCEPT
     done
-    iptables -A STRATUM-EGRESS -j DROP
-    attach_jump_v4 "$STRATUM_EGRESS_SUBNET" "STRATUM-EGRESS"
+    iptables -A STRATUM-TUNNEL -j DROP
+    attach_jump_v4 "$STRATUM_TUNNEL_SUBNET" "STRATUM-TUNNEL"
 
     # 2. STRATUM-OUTBOUND (authorized web workloads only)
     ensure_chain_v4 "STRATUM-OUTBOUND"
@@ -147,7 +148,7 @@ apply_rules() {
     iptables -A STRATUM-OUTBOUND -j DROP
     attach_jump_v4 "$STRATUM_OUTBOUND_SUBNET" "STRATUM-OUTBOUND"
 
-    # 2b. STRATUM-NPM-ADMIN (dedicated non-internal admin-bind bridge for loopback/Tailscale :81)
+    # 2b. STRATUM-NPM-ADMIN (dedicated admin-bind bridge for loopback/Tailscale :81)
     ensure_chain_v4 "STRATUM-NPM-ADMIN"
     iptables -A STRATUM-NPM-ADMIN -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     iptables -A STRATUM-NPM-ADMIN -j DROP
@@ -156,15 +157,15 @@ apply_rules() {
     # 3. IPv6 equivalent safeguards (default disabled; mirror rules if ip6tables available)
     if command -v ip6tables >/dev/null 2>&1; then
         ip6tables -N DOCKER-USER 2>/dev/null || true
-        if [ "$STRATUM_IPV6_ENABLED" = "true" ] && [ -n "$STRATUM_EGRESS_SUBNET_V6" ]; then
-            ensure_chain_v6 "STRATUM-EGRESS6"
-            populate_common_blocks_v6 "STRATUM-EGRESS6"
+        if [ "$STRATUM_IPV6_ENABLED" = "true" ] && [ -n "$STRATUM_TUNNEL_SUBNET_V6" ]; then
+            ensure_chain_v6 "STRATUM-TUNNEL6"
+            populate_common_blocks_v6 "STRATUM-TUNNEL6"
             for cf6 in $STRATUM_CLOUDFLARE_TUNNEL_CIDRS_V6; do
-                ip6tables -A STRATUM-EGRESS6 -d "$cf6" -p udp --dport 7844 -j ACCEPT
-                ip6tables -A STRATUM-EGRESS6 -d "$cf6" -p tcp --dport 7844 -j ACCEPT
+                ip6tables -A STRATUM-TUNNEL6 -d "$cf6" -p udp --dport 7844 -j ACCEPT
+                ip6tables -A STRATUM-TUNNEL6 -d "$cf6" -p tcp --dport 7844 -j ACCEPT
             done
-            ip6tables -A STRATUM-EGRESS6 -j DROP
-            attach_jump_v6 "$STRATUM_EGRESS_SUBNET_V6" "STRATUM-EGRESS6"
+            ip6tables -A STRATUM-TUNNEL6 -j DROP
+            attach_jump_v6 "$STRATUM_TUNNEL_SUBNET_V6" "STRATUM-TUNNEL6"
         fi
         if [ "$STRATUM_IPV6_ENABLED" = "true" ] && [ -n "$STRATUM_OUTBOUND_SUBNET_V6" ]; then
             ensure_chain_v6 "STRATUM-OUTBOUND6"
@@ -183,10 +184,10 @@ verify_rules() {
     command -v iptables >/dev/null 2>&1 || { echo "[FAIL] iptables binary missing."; exit 1; }
     local failed=0
 
-    if iptables -C DOCKER-USER -s "$STRATUM_EGRESS_SUBNET" -j STRATUM-EGRESS >/dev/null 2>&1; then
-        echo "[PASS] DOCKER-USER -> STRATUM-EGRESS active for ${STRATUM_EGRESS_SUBNET}."
+    if iptables -C DOCKER-USER -s "$STRATUM_TUNNEL_SUBNET" -j STRATUM-TUNNEL >/dev/null 2>&1; then
+        echo "[PASS] DOCKER-USER -> STRATUM-TUNNEL active for ${STRATUM_TUNNEL_SUBNET}."
     else
-        echo "[FAIL] DOCKER-USER missing jump to STRATUM-EGRESS for ${STRATUM_EGRESS_SUBNET}."
+        echo "[FAIL] DOCKER-USER missing jump to STRATUM-TUNNEL for ${STRATUM_TUNNEL_SUBNET}."
         failed=1
     fi
 
@@ -211,7 +212,7 @@ verify_rules() {
         failed=1
     fi
 
-    for chain in STRATUM-EGRESS STRATUM-OUTBOUND; do
+    for chain in STRATUM-TUNNEL STRATUM-OUTBOUND; do
         if iptables -L "$chain" -n 2>/dev/null | grep -q "169.254.0.0/16" && \
            iptables -L "$chain" -n 2>/dev/null | grep -q "DROP" && \
            iptables -L "$chain" -n 2>/dev/null | grep -q "ADDRTYPE match dst-type LOCAL"; then
@@ -227,8 +228,8 @@ verify_rules() {
 
 uninstall_rules() {
     require_root_or_exit
-    while iptables -C DOCKER-USER -s "$STRATUM_EGRESS_SUBNET" -j STRATUM-EGRESS >/dev/null 2>&1; do
-        iptables -D DOCKER-USER -s "$STRATUM_EGRESS_SUBNET" -j STRATUM-EGRESS
+    while iptables -C DOCKER-USER -s "$STRATUM_TUNNEL_SUBNET" -j STRATUM-TUNNEL >/dev/null 2>&1; do
+        iptables -D DOCKER-USER -s "$STRATUM_TUNNEL_SUBNET" -j STRATUM-TUNNEL
     done
     while iptables -C DOCKER-USER -s "$STRATUM_OUTBOUND_SUBNET" -j STRATUM-OUTBOUND >/dev/null 2>&1; do
         iptables -D DOCKER-USER -s "$STRATUM_OUTBOUND_SUBNET" -j STRATUM-OUTBOUND
@@ -236,20 +237,22 @@ uninstall_rules() {
     while iptables -C DOCKER-USER -s "$STRATUM_NPM_ADMIN_SUBNET" -j STRATUM-NPM-ADMIN >/dev/null 2>&1; do
         iptables -D DOCKER-USER -s "$STRATUM_NPM_ADMIN_SUBNET" -j STRATUM-NPM-ADMIN
     done
-    iptables -F STRATUM-EGRESS 2>/dev/null || true
-    iptables -X STRATUM-EGRESS 2>/dev/null || true
+    iptables -F STRATUM-TUNNEL 2>/dev/null || true
+    iptables -X STRATUM-TUNNEL 2>/dev/null || true
     iptables -F STRATUM-OUTBOUND 2>/dev/null || true
     iptables -X STRATUM-OUTBOUND 2>/dev/null || true
     iptables -F STRATUM-NPM-ADMIN 2>/dev/null || true
     iptables -X STRATUM-NPM-ADMIN 2>/dev/null || true
+    # Clean up legacy STRATUM-EGRESS chain if present from prior releases
+    iptables -F STRATUM-EGRESS 2>/dev/null || true
+    iptables -X STRATUM-EGRESS 2>/dev/null || true
     echo "[+] Removed Stratum DOCKER-USER rules and chains."
 }
 
 install_systemd() {
     require_root_or_exit
-    local self_path
+    local self_path svc_src
     self_path="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-    local svc_src
     svc_src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/systemd/stratum-firewall.service"
     install -m 0750 "$self_path" /usr/local/sbin/stratum-firewall.sh
     install -m 0644 "$svc_src" /etc/systemd/system/stratum-firewall.service

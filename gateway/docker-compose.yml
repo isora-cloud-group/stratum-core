@@ -7,7 +7,7 @@
 # Component ......... gateway
 # Function .......... Central Layer 7 HTTP ingress proxy (Nginx Proxy Manager).
 #                     Routes inbound HTTP/WebSocket traffic arriving from per-org
-#                     `cloudflared` bays (`stratum_${ORG}_ingress`) toward org
+#                     `cloudflared` bays (`stratum_<org>_ingress`) toward org
 #                     routers on `stratum_dmz` using fixed `NPM_DMZ_IP`.
 #                     Per-organization bays are injected dynamically via the
 #                     override file `docker-compose.bays.yml` (maintained by
