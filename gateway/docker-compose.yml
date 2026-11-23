@@ -1,17 +1,17 @@
 # ============================================================================
-# STRATUM-CORE — Gateway Tier (Mono-Organization Unique-Org Ingress & Gatekeeper)
+# STRATUM-CORE — Gateway Tier (Central Nginx Proxy Manager)
 # Repository: stratum-core
 # Isolation by design, not by discipline.
 # ============================================================================
 #
 # Component ......... gateway
-# Function .......... Unique-Org external edge ingress (`cloudflared` + `NPM`).
-#                     In multi-org mode, organizations deploy sovereign tunnels directly
-#                     in stratum-org (zero shared NPM). In unique-org mode (--profile
-#                     unique-org), this stack deploys ONLY the edge tier:
-#                       1. cloudflared      (egress <-> gateway_internal)
-#                       2. npm              (gateway_internal <-> stratum_dmz + npm_admin_bind)
-#                     The applications network & dynamic gatekeeper live in `../applications/`.
+# Function .......... Central Layer 7 HTTP ingress proxy (Nginx Proxy Manager).
+#                     Routes inbound HTTP/WebSocket traffic arriving from per-org
+#                     `cloudflared` bays (`stratum_${ORG}_ingress`) toward org
+#                     routers on `stratum_dmz` using fixed `NPM_DMZ_IP`.
+#                     Per-organization bays are injected dynamically via the
+#                     override file `docker-compose.bays.yml` (maintained by
+#                     `stratum-cli` and loaded via COMPOSE_FILE).
 # Artifact .......... docker-compose.yml
 # Revision .......... 3.0.0
 # Status ............ Production
@@ -32,77 +32,14 @@ name: stratum-gateway
 services:
 
   # --------------------------------------------------------------------------
-  # 1. Mono-Organization Cloudflare Zero Trust Tunnel (Unique-Org Only)
-  # Isolated: egress (NAT enable_icc=false) <-> gateway_internal (internal:true)
-  # Never attached to stratum_dmz or stratum_applications.
-  # --------------------------------------------------------------------------
-  cloudflared:
-    <<: *defaults
-    image: ${CLOUDFLARED_IMAGE:-cloudflare/cloudflared}:${CLOUDFLARED_VERSION:-2026.2.0}
-    container_name: stratum-gateway-cloudflared
-    command: ["tunnel", "run"]
-    user: "65532:65532"
-    read_only: true
-
-    environment:
-      TZ: ${TZ:-America/Bogota}
-      TUNNEL_TOKEN: "${CF_TUNNEL_TOKEN:?CF_TUNNEL_TOKEN must be set in .env for unique-org}"
-      NO_AUTOUPDATE: "true"
-
-    tmpfs:
-      - /tmp:size=16m,mode=1777,nosuid,nodev,noexec
-      - /home/nonroot/.cloudflared:size=8m,mode=0700,uid=65532,gid=65532,nosuid,nodev,noexec
-
-    networks:
-      - egress
-      - gateway_internal
-
-    security_opt:
-      - no-new-privileges:true
-
-    cap_drop:
-      - ALL
-
-    pids_limit: 50
-    mem_limit: 128m
-    memswap_limit: 128m
-
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-          pids: 50
-
-    profiles:
-      - unique-org
-
-    labels:
-      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
-      org.opencontainers.image.vendor: "Isora Cloud Group"
-      com.isora.website: "https://stratum.isora.com.co"
-      com.isora.security: "security@isora.com.co"
-      com.stratum-core.repository: "stratum-core"
-      com.stratum-core.component: "gateway"
-      com.stratum-core.role: "edge-tunnel"
-      com.stratum-core.scenario: "unique-org"
-      com.stratum-core.revision: "3.0.0"
-      com.stratum-core.slogan: "Isolation by design, not by discipline."
-
-  # --------------------------------------------------------------------------
-  # 2. Layer 7 Reverse Proxy & Admin Panel (Nginx Proxy Manager — Unique-Org Only)
-  # Controlled Exception ("Zero Public Ports"): Never bind 0.0.0.0.
-  # NPM_ADMIN_BIND must be 127.0.0.1, ::1, or Tailscale CGNAT (100.64.0.0/10),
-  # or removed completely via docker-compose.tunnel-admin.yml override.
+  # Central Layer 7 Reverse Proxy & Admin Panel (Nginx Proxy Manager)
+  # Zero Public Ports (ADR-0007): Never bind 0.0.0.0.
+  # NPM_ADMIN_BIND must be 127.0.0.1, ::1, or Tailscale CGNAT (100.64.0.0/10).
   # --------------------------------------------------------------------------
   npm:
     <<: *defaults
     image: ${NPM_IMAGE:-jc21/nginx-proxy-manager}:${NPM_VERSION:-2.12.3}
     container_name: stratum-gateway-npm
-
-    entrypoint:
-      - /bin/sh
-      - -c
-      - "mkdir -p /data/nginx/custom && cp -f /etc/stratum/http_top.conf /data/nginx/custom/http_top.conf && chmod 0644 /data/nginx/custom/http_top.conf && exec /init"
 
     ports:
       - "${NPM_ADMIN_BIND:-127.0.0.1}:${NPM_ADMIN_PORT:-81}:81"
@@ -114,12 +51,11 @@ services:
     volumes:
       - npm_data:/data
       - npm_letsencrypt:/etc/letsencrypt
-      - ./npm/custom/http_top.conf:/etc/stratum/http_top.conf:ro
 
     networks:
-      - gateway_internal
-      - stratum_dmz
-      - npm_admin_bind
+      stratum_dmz:
+        ipv4_address: ${NPM_DMZ_IP:-10.201.0.10}
+      npm_admin_bind:
 
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -145,9 +81,6 @@ services:
     stop_signal: SIGTERM
     stop_grace_period: 30s
 
-    profiles:
-      - unique-org
-
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
       org.opencontainers.image.vendor: "Isora Cloud Group"
@@ -156,9 +89,10 @@ services:
       com.stratum-core.repository: "stratum-core"
       com.stratum-core.component: "gateway"
       com.stratum-core.role: "reverse-proxy"
-      com.stratum-core.scenario: "unique-org"
       com.stratum-core.revision: "3.0.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
+      stratum.org: "core"
+      stratum.role: "npm"
 
     healthcheck:
       test: ["CMD", "/bin/check-health"]
@@ -168,27 +102,14 @@ services:
       start_period: 30s
 
 networks:
-  # NAT egress network provisioned by scripts/init-core-networks.sh (enable_icc=false)
-  egress:
-    name: ${STRATUM_EGRESS_NETWORK:-stratum_egress}
-    external: true
-
-  # Air-gapped bridge between unique-org cloudflared and NPM (internal: true, exactly 2 members)
-  gateway_internal:
-    name: ${STRATUM_GATEWAY_NETWORK:-stratum_gateway_internal}
-    driver: bridge
-    internal: true
-    enable_ipv6: false
-
-  # Shared DMZ network provisioned by dmz/ (internal: true)
+  # Shared DMZ network provisioned by dmz/ (internal: true, 10.201.0.0/26)
   stratum_dmz:
     name: ${STRATUM_DMZ_NETWORK:-stratum_dmz}
     external: true
 
   # Dedicated non-internal admin-bind bridge ONLY for NPM (:81 loopback/Tailscale).
   # Docker >= 26/29 ignores host port bindings on containers attached exclusively to
-  # `internal: true` networks. `enable_icc=false` and `enable_ip_masquerade=false`
-  # prevent lateral movement and host NAT egress; dropped in docker-compose.tunnel-admin.yml.
+  # `internal: true` networks; verified dynamically on the target Linux host.
   npm_admin_bind:
     name: ${STRATUM_NPM_ADMIN_NETWORK:-stratum_npm_admin_local}
     driver: bridge
@@ -198,7 +119,10 @@ networks:
       com.docker.network.bridge.enable_ip_masquerade: "false"
     ipam:
       config:
-        - subnet: ${STRATUM_NPM_ADMIN_SUBNET:-172.30.13.0/24}
+        - subnet: ${STRATUM_NPM_ADMIN_SUBNET:-10.201.0.208/28}
+    labels:
+      stratum.org: "core"
+      stratum.role: "npm-admin"
 
 volumes:
   npm_data:
