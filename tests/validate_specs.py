@@ -51,9 +51,7 @@ ENV_PARITY_ALLOWLIST = {
     },
     "database": set(),
     "tunnel": set(),
-    "stratum-org": {
-        "COMPOSE_PROFILES",
-    },
+    "stratum-org": set(),
 }
 
 
