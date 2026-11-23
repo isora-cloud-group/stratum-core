@@ -4,7 +4,7 @@
 
 **Repository:** `stratum-core`
 **Component:** `dmz`
-**Revision:** 2.0.0
+**Revision:** 3.0.0
 **Status:** Production
 
 ---
@@ -12,18 +12,19 @@
 ## 1. Overview
 
 `dmz` is a foundational component of the Stratum platform. It provisions
-and maintains `stratum_dmz` (`internal: true`, IPv6 disabled), the air-gapped
-Docker network that serves as the point of convergence between perimeter boundary
-proxies (`gateway/` under `unique-org`, or `stratum-org` routers in `multi-org`)
-and the Layer 4 database proxy (`database/`).
+and maintains `stratum_dmz` (`internal: true`, IPv6 disabled, default `10.201.0.0/26` with
+dynamic `ip_range: 10.201.0.32/27`), the air-gapped Docker network that serves as the convergence
+plane between Central NPM (`gateway/` at fixed `NPM_DMZ_IP=10.201.0.10`), per-organization routers
+(`stratum-org`), and the Layer 4 database proxy (`database/`).
 
 > **Zero Applications in `stratum_dmz`:** Business applications **never**
-> attach directly to `stratum_dmz`. Workloads reside inside `stratum_${TENANT_ORG}_internal`
-> (`multi-org`), `stratum_applications` (`unique-org`), or private `<app>_internal` networks.
+> attach directly to `stratum_dmz`. Workloads reside strictly inside per-organization
+> networks (`stratum_${TENANT_ORG}_internal`), private isolated networks (`<app>_internal`),
+> or local test bridges (`<app>_test_local`).
 
-External NAT networks (`stratum_egress` and optional `stratum_outbound`, both with
-`enable_icc=false` and `DOCKER-USER` host firewall rules) are provisioned alongside DMZ via
-`../scripts/init-core-networks.sh` so that egress cardinality stays minimal (zero dummy anchors on NAT nets).
+External NAT networks (`stratum_tunnel` at `10.201.0.64/26` and optional `stratum_outbound` at
+`10.201.0.128/26`, both with `enable_icc=false` and `DOCKER-USER` host firewall rules) are
+provisioned alongside DMZ via `../scripts/init-core-networks.sh` so that egress cardinality stays minimal.
 
 ## 2. Purpose and Scope
 
@@ -50,17 +51,17 @@ the Stratum design and is not supported.
 
 ```mermaid
 graph TD
-    Gateway["gateway/ (unique-org)<br/>NPM + stratum-apps-gatekeeper"] -->|DMZ Boundary| DMZ(("stratum_dmz<br/>internal: true, 172.16.0.0/24"))
-    Orgs["stratum-org (multi-org)<br/>nginx-org-boundary"] -->|L4 Egress Only| DMZ
+    Gateway["gateway/<br/>stratum-gateway-npm (10.201.0.10)"] -->|HTTP L7 -> Org Routers| DMZ(("stratum_dmz<br/>internal: true, 10.201.0.0/26<br/>ip_range: 10.201.0.32/27"))
+    Orgs["stratum-org<br/>nginx-org-boundary"] -->|L4 Egress Only| DMZ
     DMZ --> Anchor["stratum-dmz-anchor (UID 65534)"]
-    DMZ --> DB["database/ (stratum-database-nginx / stratum-database-core)"]
+    DMZ --> DB["database/ (stratum-database-nginx / stratum-database-core)<br/>[denies 10.201.0.10]"]
 ```
 
 `stratum_dmz` is shared strictly among hardened boundary proxies (`gateway/`, `stratum-org`, `database/`). Application workloads cannot reach it directly.
 
-### 9.1 Why `stratum_dmz` now enforces `internal: true`
+### 3.2 Why `stratum_dmz` enforces `internal: true` and `ip_range`
 
-As of revision `2.0.0`, `stratum_dmz` sets `internal: true` and `enable_ipv6: false`. The only components requiring internet connectivity (`cloudflared`, plus justified `--profile outbound` web apps) receive NAT strictly through dedicated `enable_icc=false` networks filtered by `scripts/stratum-firewall.sh` (`DOCKER-USER`), keeping the DMZ completely air-gapped from internet egress.
+`stratum_dmz` enforces `internal: true`, `enable_ipv6: false`, and partitions `10.201.0.0/26` into a static range (`10.201.0.2–10.201.0.30`, reserved for pinned DMZ services such as `NPM_DMZ_IP=10.201.0.10`) and a dynamic Docker IPAM range (`ip_range: 10.201.0.32/27`) so dynamic containers never collide with fixed ACL IPs (ADR-0008). Components requiring internet connectivity (`stratum-org/tunnel/` `cloudflared`, or justified `--profile outbound` web apps) receive NAT strictly through dedicated `enable_icc=false` networks filtered by `scripts/stratum-firewall.sh` (`DOCKER-USER`).
 
 ### 3.2 Anchor mechanism
 
@@ -86,8 +87,13 @@ application logic.
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `STRATUM_DMZ_NETWORK` | No | `stratum_dmz` | Name of the shared network |
-| `STRATUM_DMZ_SUBNET` | No | `172.16.0.0/24` | IPv4 CIDR range of the shared network |
+| `STRATUM_DMZ_NETWORK` | No | `stratum_dmz` | Name of the shared DMZ network |
+| `STRATUM_DMZ_SUBNET` | No | `10.201.0.0/26` | IPv4 CIDR range of `stratum_dmz` |
+| `STRATUM_DMZ_IP_RANGE` | No | `10.201.0.32/27` | Dynamic Docker IPAM sub-range (protects `.2–.30` static IPs) |
+| `STRATUM_TUNNEL_NETWORK` | No | `stratum_tunnel` | External tunnel NAT network name (used by `init-core-networks.sh`) |
+| `STRATUM_TUNNEL_SUBNET` | No | `10.201.0.64/26` | Tunnel NAT subnet (`enable_icc=false`) |
+| `STRATUM_OUTBOUND_NETWORK` | No | `stratum_outbound` | Optional web outbound network name (used by `init-core-networks.sh`) |
+| `STRATUM_OUTBOUND_SUBNET` | No | `10.201.0.128/26` | Optional web outbound subnet (`enable_icc=false`) |
 
 ### 5.2 Procedure
 
@@ -245,7 +251,7 @@ root-level capabilities.
 | Repository | `stratum-core` |
 | Component | `dmz` |
 | Architect / Author | Sandra Gabriela Puerto Torres |
-| Revision | 2.0.0 |
+| Revision | 3.0.0 |
 | Status | Production |
 | Classification | Public / Architecture Specification |
 | License | Apache-2.0 |

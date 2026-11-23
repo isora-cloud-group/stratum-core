@@ -1,6 +1,6 @@
 # ADR-0004: Authenticated Edge Tunnels with Zero Host Port Exposure
 
-* **Status:** Accepted
+* **Status:** Amended by [ADR-0006](0006-org-bays-and-central-npm.md) & [ADR-0007](0007-zero-public-ports-and-admin-bind-exceptions.md) *(ingress `cloudflared` relocated per organization to `stratum-org/tunnel/` and `stratum_tunnel` bays; "Zero Host Ports" refined to "Zero Public Ports" with auditable admin/`test` exceptions)*
 * **Deciders:** Sandra Gabriela Puerto Torres
 * **Date:** 2026-10
 * **Technical Domain:** Edge Ingress & Network Perimeter
