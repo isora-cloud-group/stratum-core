@@ -14,9 +14,9 @@
 | **`valkey/valkey:8.1-alpine`** | In-memory cache, locks & queues (replaces Redis) | **BSD-3-Clause** (Linux Foundation) | Permissive. Replaces source-available Redis >= 7.4 (RSALv2/SSPLv1/AGPLv3). Retain upstream license notices. |
 | **`postgres:16-alpine`** | Relational persistence engine | **PostgreSQL License** (Permissive, MIT/BSD-style) | Permissive. Retain upstream copyright notice. |
 | **`mongo:8.0`** | Document store (`rs0`) | **SSPL v1** (Server Side Public License v1) | **[LEGAL-REVIEW-REQUIRED — HIGH]:** SSPL v1 Section 13 imposes copyleft source-release conditions when offering the software's functionality as a third-party hosted/managed service. Review with legal counsel before commercial SaaS/managed offering. |
-| **`nginx:1.28-alpine`** | L4 TCP stream proxy, org boundary router, `unique-org` gatekeeper | **BSD-2-Clause** | Permissive. |
-| **`jc21/nginx-proxy-manager:2.12.3`** | Web L7 multiplexer & admin panel (`unique-org` profile) | **MIT License** *(bundles OpenResty / Certbot / Node components under BSD/MIT/Apache/GPLv2+ packages)* | Review bundled Alpine/Certbot packages if redistributing customized images. |
-| **`cloudflare/cloudflared:2026.2.0`** | Outbound Zero Trust Tunnel daemon | **Apache-2.0** | Permissive code license; runtime operation requires compliance with Cloudflare Zero Trust Service Terms. |
+| **`nginx:1.28-alpine`** | L4 TCP stream proxy (`database/`), org boundary router (`stratum-org`) | **BSD-2-Clause** | Permissive. |
+| **`jc21/nginx-proxy-manager:2.12.3`** | Central HTTP/L7 multiplexer & admin panel (`gateway/`) | **MIT License** *(bundles OpenResty / Certbot / Node components under BSD/MIT/Apache/GPLv2+ packages)* | Review bundled Alpine/Certbot packages if redistributing customized images. |
+| **`cloudflare/cloudflared:2026.2.0`** | Per-org outbound Zero Trust Tunnel daemon (`stratum-org/tunnel/`) | **Apache-2.0** | Permissive code license; runtime operation requires compliance with Cloudflare Zero Trust Service Terms. |
 | **`alpine:3.21`** | Base OS / DMZ network anchor | **MIT** *(runtime system includes GPLv2/LGPL/MPL base utilities such as BusyBox/musl)* | Review standard Alpine/GPL redistribution obligations if publishing derivative binary images. |
 
 ---
@@ -32,7 +32,7 @@
 | **`eclipse-temurin:21-jre-alpine`** | `stratum-spring` | **GPLv2 with Classpath Exception** | Classpath Exception permits running proprietary/Apache-2.0 JVM applications on Temurin; review GPL obligations if redistributing the JRE image directly. |
 | **`maven:3.9-eclipse-temurin-21-alpine`** | `stratum-spring` (build stage) | **Apache-2.0** + Temurin JRE/JDK | Build-time stage only. |
 | **`nextcloud:31-apache`** | `stratum-nextcloud` | **AGPL-3.0** *(core; plugins vary)* | **[LEGAL-REVIEW-REQUIRED — MEDIUM/HIGH]:** Network interaction users receive source rights under AGPL-3.0 if Nextcloud or AGPL apps are modified; commercial branding/managed use is also governed by Nextcloud Trademark Policy. |
-| **`sharelatex/sharelatex:5.5.0`** *(Overleaf CE)* | `overleaf-stratum` | **AGPL-3.0** *(plus TeX Live LPPL/GPL/public-domain packages)* | **[LEGAL-REVIEW-REQUIRED — MEDIUM/HIGH]:** Modified SaaS/managed deployments trigger AGPL-3.0 source availability obligations; usage of the Overleaf trademark is governed by Overleaf Trademark Policy. |
+| **`sharelatex/sharelatex:5.5.0`** *(Overleaf CE)* | `stratum-overleaf` | **AGPL-3.0** *(plus TeX Live LPPL/GPL/public-domain packages)* | **[LEGAL-REVIEW-REQUIRED — MEDIUM/HIGH]:** Modified SaaS/managed deployments trigger AGPL-3.0 source availability obligations; usage of the Overleaf trademark is governed by Overleaf Trademark Policy. |
 
 ---
 

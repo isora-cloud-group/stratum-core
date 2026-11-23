@@ -10,17 +10,16 @@ Every contribution must maintain the following architectural principles establis
 
 1. **Isolation by Design:** Segmentation is enforced via Linux network namespaces (`internal: true` bridges, `enable_icc: "false"` egress bridges) and kernel `DOCKER-USER` firewall chains (`scripts/stratum-firewall.sh`).
 2. **Single Responsibility per Component:**
-   * `dmz/`: Provisions `stratum_dmz` (`internal: true`) via `stratum-dmz-anchor`. No business services.
-   * `gateway/`: Under `--profile unique-org`, runs the edge tier (`cloudflared` and `NPM`). Multi-org tenants run their own tunnels in `stratum-org`.
-   * `applications/`: Under `--profile unique-org`, provisions `stratum_applications` (`internal: true`) and runs dynamic `stratum-apps-gatekeeper` (`^app-[a-z0-9-]+$` whitelist).
-   * `database/`: Manages `postgres:16-alpine` (`scram-sha-256`) and `mongo:8.0` inside `stratum_database_internal` behind `nginx-database`.
+   * `dmz/`: Provisions `stratum_dmz` (`10.201.0.0/26`, `ip_range: 10.201.0.32/27`, `internal: true`) via `stratum-dmz-anchor`. No business services.
+   * `gateway/`: Runs the Central NPM L7 multiplexer (`stratum-gateway-npm` at `NPM_DMZ_IP=10.201.0.10`), connecting `stratum_dmz`, `stratum_npm_admin_local`, and per-org bays `stratum_<org>_ingress` (`docker-compose.bays.yml`). No `cloudflared` runs inside `stratum-core`.
+   * `database/`: Manages `postgres:16-alpine` (`scram-sha-256`) and `mongo:8.0` (`rs0`) inside `stratum_database_internal` (`10.201.0.192/28`, `internal: true`) behind `nginx-database` (`deny ${NPM_DMZ_IP};`).
 3. **Hardening Baseline:**
    * `read_only: true` on container root filesystems wherever technically feasible.
    * `cap_drop: [ALL]` with minimal, explicit capability additions (`cap_add`).
    * `no-new-privileges: true` on all services.
    * `tmpfs` mounts for temporary and volatile runtime storage.
-   * **Zero Public Ports:** `0.0.0.0` bindings strictly prohibited (NPM admin `NPM_ADMIN_BIND` restricted to loopback/Tailscale/tunnel override; `standalone` dev mode on `127.0.0.1` only).
-   * Pinned major image versions parameterized in `.env.example` (no `:latest`). Cache tier uses **Valkey** (`valkey/valkey:8.1-alpine`, BSD-3-Clause).
+   * **Zero Public Ports:** `0.0.0.0` / `::` bindings strictly prohibited (`NPM_ADMIN_BIND` restricted to loopback/Tailscale `100.64.0.0/10`; `--profile test` mode restricted to `127.0.0.1` only).
+   * Pinned major image versions parameterized in `.env.example` (no `:latest`) with 1:1 `.env.example` <-> `docker-compose*.yml` variable parity enforced by `tests/validate_specs.py`. Cache tier uses **Valkey 8.1** (`valkey/valkey:8.1-alpine`, BSD-3-Clause).
 
 ---
 
@@ -31,14 +30,15 @@ Every contribution must maintain the following architectural principles establis
    ```bash
    git checkout -b feat/component-improvement
    ```
-3. **Validate Compose Specifications:**
-   Ensure your Compose files are valid and conform to Compose Specification v2:
+3. **Validate Compose Specifications & Parity:**
+   Ensure your Compose files and `.env.example` pass both Docker Compose and the Stratum invariant validator:
    ```bash
-   docker compose config
+   python3 tests/validate_specs.py --core-only
+   (cd gateway && docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.bays.yml config --quiet)
    ```
 4. **Documentation Sync:**
-   If a change impacts network subnets, environment variables, or service behavior, update the corresponding `README.md` and Document Control table.
-5. **Commit Conventions:** Use concise, imperative commit messages:
+   If a change impacts network subnets, environment variables, or service behavior, update the corresponding `README.md`, `CLAUDE.md`, and Document Control table.
+5. **Commit Conventions:** Use concise, imperative Conventional Commits:
    * `feat(gateway): update npm healthcheck start period`
    * `fix(database): pin mongo version to 7.0 series`
    * `docs(dmz): clarify anchor container lifecycle`
@@ -48,6 +48,6 @@ Every contribution must maintain the following architectural principles establis
 
 ## 3. Security Considerations
 
-Do not submit pull requests that relax hardening baselines (`cap_drop`, `read_only`, `tmpfs`, or `no-new-privileges`) without explicit technical justification and CVE mitigation analysis.
+Do not submit pull requests that relax hardening baselines (`cap_drop`, `read_only`, `tmpfs`, `no-new-privileges`, or `deny ${NPM_DMZ_IP};`) without explicit technical justification and CVE mitigation analysis.
 
 For security vulnerability disclosures, refer to [SECURITY.md](SECURITY.md).

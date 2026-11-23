@@ -1,18 +1,7 @@
-# .cursorrules — Stratum-Core Rules for AI and IDE
+# .cursorrules — Stratum-Core
 
-# 1. Architectural Integrity
-- Zero Public Ports: never publish ports on `0.0.0.0` or `::`. Only auditable local exceptions are allowed (`NPM_ADMIN_BIND` in loopback/Tailscale CGNAT/tunnel-only override for `unique-org`, and `127.0.0.1` for `standalone` dev mode).
-- Internal networks (`stratum_dmz`, `stratum_database_internal`, `stratum_gateway_internal`, `stratum_applications`) MUST always declare `internal: true` where created (never combined with `external: true`).
-- `stratum_egress` and optional `stratum_outbound` use `enable_icc: "false"` and `DOCKER-USER` kernel firewall rules (`scripts/stratum-firewall.sh`).
-- Every scenario-specific service must declare an explicit `profiles:` list; cache engines use Valkey (`valkey/valkey:8.1-alpine`, BSD-3-Clause) parameterized via env vars (no `:latest`).
-- Containers must include security options: `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, and `read_only: true` where supported.
-- Always verify compose files with `docker compose --profile <p> config` and `actionlint` before committing.
+Follow all architectural invariants, network CIDRs (`10.201.0.0/16` fixed core + `10.200.0.0/16` `/28` tenant pool), security rules, validation commands, and attribution standards defined in [CLAUDE.md](CLAUDE.md).
 
-# 2. Versioning & Licensing
-- All artifacts must specify: Apache License, Version 2.0 (Apache-2.0).
-- Author and Copyright: Sandra Gabriela Puerto Torres / Isora Cloud Group.
-- Canonical URLs point to https://sandrapuerto.com and https://stratum.isora.com.co.
-- Motto: "Aislamiento por diseño, no por disciplina".
-
-# 3. Documentation
-- Keep README.md and docs/ updated when adding or changing service definitions.
+- License: Apache License, Version 2.0 (`Apache-2.0`).
+- Architect & Copyright: Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group (`https://stratum.isora.com.co`, `https://sandrapuerto.com`).
+- Motto: *"Aislamiento por diseño, no por disciplina."*

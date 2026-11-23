@@ -4,14 +4,14 @@
 
 **Repository:** `stratum-core`  
 **Component:** `database`  
-**Revision:** 2.1.0  
+**Revision:** 3.0.0  
 **Status:** Production  
 
 ---
 
 ## 1. Overview
 
-`database` is the persistence layer of the Stratum platform. Both `multi-org` routers (`stratum-org`) and the `unique-org` gatekeeper (`stratum-apps-gatekeeper`) consume its Layer 4 TCP proxy (`stratum-database-nginx` / alias `stratum-database-core` in `stratum_dmz`) to reach isolated persistence engines inside `stratum_database_internal` (`internal: true`).
+`database` is the persistence layer of the Stratum platform. Organization boundary routers (`stratum-org`) consume its Layer 4 TCP proxy (`stratum-database-nginx` / alias `stratum-database-core` in `stratum_dmz`) to reach isolated persistence engines inside `stratum_database_internal` (`10.201.0.192/28`, `internal: true`). As defense-in-depth, `nginx.conf.template` renders `deny ${NPM_DMZ_IP};` (`10.201.0.10`) inside `stream {}` so Central NPM can never establish L4 database connections (ADR-0006).
 
 | Service | Lifecycle | Role | Pinned Image (via `.env`) | Wire Protocol / Port |
 |---|---|---|---|---|
@@ -53,17 +53,17 @@ Engines use dedicated per-service credentials provisioned via `stratum-cli` (`<o
 
 ```mermaid
 graph TD
-    OrgIslands["🏢 Tier 2: Organization Islands<br/>(L4 Egress Forwarders & Boundary Routers)"] -->|Query Ports :5432 / :27017| DMZ(("🛡️ stratum_dmz<br/>(Shared Platform DMZ)"))
-    PlatformSvcs["🚪 Tier 1: Platform Ingress Gateway<br/>(Internal Services)"] -->|Internal Route| DMZ
+    OrgIslands["🏢 Tier 2: stratum-org Boundary Routers<br/>(L4 Forwarders on STRATUM_DMZ)"] -->|Query Ports :5432 / :27017| DMZ(("🛡️ stratum_dmz<br/>10.201.0.0/26 (internal: true)"))
+    CentralNPM["🚪 gateway/ Central NPM<br/>(NPM_DMZ_IP=10.201.0.10)"] -.->|"DENIED by stream deny"| DBProxy
     
-    DMZ --> DBProxy["🔀 stratum-database-nginx<br/>(Boundary Client / Layer 4 TCP Stream Proxy [Alias: stratum-database-core])"]
+    DMZ --> DBProxy["🔀 stratum-database-nginx<br/>(L4 TCP Stream Proxy [Alias: stratum-database-core])"]
     
-    subgraph IsolatedNet ["🔒 Isolated Internal Network (internal: true)"]
-        DBNet(("stratum_database_internal<br/>(Zero External Egress / Ingress)"))
+    subgraph IsolatedNet ["🔒 Isolated Internal Network (internal: true, 10.201.0.192/28)"]
+        DBNet(("stratum_database_internal<br/>(Blind Persistence Island)"))
         DBProxy -->|Layer 4 Stream Forwarding| DBNet
         
         DBNet --> Postgres[("🐘 PostgreSQL 16<br/>Port 5432 (Relational)")]
-        DBNet --> MongoDB[("🍃 MongoDB 7.0<br/>Port 27017 (ReplicaSet rs0)")]
+        DBNet --> MongoDB[("🍃 MongoDB 8.0<br/>Port 27017 (ReplicaSet rs0)")]
 
         InitKey["🔑 mongodb-init-keyfile<br/>(Transient Security Bootstrap)"] -.->|Pre-flight: UID 999 400| MongoDB
         InitRS["⚙️ mongodb-init-replicaset<br/>(Transient RS Initializer)"] -.->|Post-flight: Proxy Announcement| MongoDB
@@ -131,6 +131,9 @@ The boundary client is a hardened Nginx container configured exclusively in Laye
 | `MONGO_ROOT_USERNAME` | **Yes** | — | Administrative superuser account for MongoDB |
 | `MONGO_ROOT_PASSWORD` | **Yes** | — | Administrative password for MongoDB |
 | `STRATUM_DMZ_NETWORK` | No | `stratum_dmz` | Shared convergence network name |
+| `NPM_DMZ_IP` | **Yes** | `10.201.0.10` | Central NPM DMZ IP explicitly denied inside `nginx.conf.template` `stream {}` |
+| `STRATUM_BLIND_NETWORK` | No | `stratum_database_internal` | Blind internal database network name |
+| `STRATUM_BLIND_SUBNET` | No | `10.201.0.192/28` | Blind internal IPv4 CIDR subnet |
 | `TZ` | No | `America/Bogota` | System time zone for container logs |
 | `POSTGRES_IMAGE` | No | `postgres` | PostgreSQL image repository |
 | `POSTGRES_VERSION` | No | `16-alpine` | PostgreSQL image version tag |
@@ -195,11 +198,11 @@ db.createUser({
 
 ### 6.1 Order of Operations
 
-The `dmz` component must be provisioned before deploying `database`:
+The `dmz` component must be provisioned before deploying `database` (and `gateway` starts after `database`):
 
-1. `dmz/` — provisions `stratum_dmz`.
-2. `gateway/` — deploys ingress tunnels and NPM.
-3. `database/` (this component) — deploys persistence engines and boundary proxy.
+1. `dmz/` — provisions `stratum_dmz` (`10.201.0.0/26`).
+2. `database/` (this component) — deploys persistence engines and L4 boundary proxy.
+3. `gateway/` — deploys Central NPM L7 multiplexer.
 
 ### 6.2 Deployment Commands
 
@@ -305,7 +308,7 @@ docker exec stratum-database-mongodb \
 | `mongodb` container exits immediately on cold start | Keyfile permission error | Verify `mongodb-init-keyfile` ran successfully (`docker compose logs mongodb-init-keyfile`) |
 | `mongodb-init-replicaset` logs connection error | MongoDB still booting | The init container will retry automatically; verify MongoDB health status |
 | Application connects to MongoDB but transactions fail | Replica Set not active | Run `docker compose logs mongodb-init-replicaset` to verify `rs0` initialization |
-| Boundary client returns 404 on `/healthz` | Config mount failure | Verify `./nginx/nginx.conf` is properly mounted into `stratum-database-nginx` |
+| Boundary client returns 404 on `/healthz` | Template render or mount failure | Verify `./nginx/nginx.conf.template` is mounted and `NPM_DMZ_IP` is set in `.env` (`envsubst` renders to `/tmp/nginx.conf`) |
 
 ---
 
@@ -316,7 +319,7 @@ docker exec stratum-database-mongodb \
 | Repository | `stratum-core` |
 | Component | `database` |
 | Architect / Author | Sandra Gabriela Puerto Torres |
-| Revision | 2.1.0 |
+| Revision | 3.0.0 |
 | Status | Production |
 | Classification | Public / Architecture Specification |
 | License | Apache-2.0 |

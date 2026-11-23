@@ -7,46 +7,58 @@
 > *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
 
 **Componente:** Plataforma Núcleo e Infraestructura Base (Tier 1)  
-**Versión:** 3.0.0  
+**Versión:** 3.1.0  
 **Licencia:** Apache License, Version 2.0 (Apache-2.0)  
 **Titularidad:** Sandra Gabriela Puerto Torres / Isora Cloud Group  
 **Contacto y Soporte:** `contact@isora.com.co` | [https://sandrapuerto.com](https://sandrapuerto.com)
 
-> 📖 Ver también el diseño completo de los 5 escenarios, redes `DOCKER-USER` y migración a Valkey en [DISEÑO-UNIQUE-ORG.md](../DISEÑO-UNIQUE-ORG.md) y licencias upstream en [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
+> 📖 Ver también las decisiones arquitectónicas en [docs/adr/README.md](adr/README.md) y licencias de contenedores base en [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md).
 
 ---
 
 ## 📋 Tabla de Contenidos
-1. [Introducción y Arquitectura de Tier 1](#1-introducción-y-arquitectura-de-tier-1)
-2. [Requisitos del Servidor y del Sistema Operativo](#2-requisitos-del-servidor-y-del-sistema-operativo)
+1. [Introducción y Topología Unificada de Tier 1](#1-introducción-y-topología-unificada-de-tier-1)
+2. [Prerrequisitos del Host Linux y Pool `/28`](#2-prerrequisitos-del-host-linux-y-pool-28)
 3. [Estructura del Directorio de Stratum-Core](#3-estructura-del-directorio-de-stratum-core)
 4. [Secuencia de Despliegue Obligatoria](#4-secuencia-de-despliegue-obligatoria)
-5. [Fase 1: Despliegue de la Red DMZ y Contenedor de Anclaje (dmz/)](#5-fase-1-despliegue-de-la-red-dmz-y-contenedor-de-anclaje-dmz)
-6. [Fase 2: Despliegue de la Capa de Persistencia Aislada (database/)](#6-fase-2-despliegue-de-la-capa-de-persistencia-aislada-database)
-7. [Fase 3: Despliegue del Gateway Perimetral y Túneles (gateway/)](#7-fase-3-despliegue-del-gateway-perimetral-y-túneles-gateway)
+5. [Fase 0 y 1: Redes Kernel, Firewall DOCKER-USER y DMZ (`dmz/`)](#5-fase-0-y-1-redes-kernel-firewall-docker-user-y-dmz-dmz)
+6. [Fase 2: Despliegue de la Capa de Persistencia Aislada (`database/`)](#6-fase-2-despliegue-de-la-capa-de-persistencia-aislada-database)
+7. [Fase 3: Despliegue del Gateway Central NPM (`gateway/`)](#7-fase-3-despliegue-del-gateway-central-npm-gateway)
 8. [Verificación Integral de Salud y Aislamiento](#8-verificación-integral-de-salud-y-aislamiento)
-9. [Operaciones de Respaldo y Restauración Central](#9-operaciones-de-respaldo-y-restauración-central)
-10. [Resolución de Problemas Frecuentes (Troubleshooting)](#10-resolución-de-problemas-frecuentes-troubleshooting)
+9. [Operaciones de Respaldo y Troubleshooting](#9-operaciones-de-respaldo-y-troubleshooting)
 
 ---
 
-## 1. Introducción y Arquitectura de Tier 1
+## 1. Introducción y Topología Unificada de Tier 1
 
-`stratum-core` constituye la base fundamental sobre la que se construyen y operan las islas de inquilinos (`stratum-org`) y las cargas de trabajo consumidoras (`stratum-laravel`, `stratum-overleaf`).
+`stratum-core` constituye la base Tier 1 compartida para despliegues con **una o múltiples organizaciones**. Toda organización opera mediante una instancia universal de `stratum-org` con su propio túnel aislado (`stratum-org/tunnel/`), bahía privada (`stratum_<org>_ingress`), caché Valkey 8.1 con ACLs y enrutador Nginx.
 
-Se compone de tres subsistemas desacoplados:
-1. **`dmz/`**: Define la red bridge perimetral `stratum_dmz` y el contenedor de anclaje `stratum-dmz-anchor` para garantizar la persistencia de la red incluso ante el reinicio de servicios.
-2. **`database/`**: Motores de datos (PostgreSQL 16 y MongoDB 7.0 clúster) aislados en una red ciega (`internal: true`) sin conexión al exterior, mediados por un proxy TCP stream L4.
-3. **`gateway/`**: Enrutador perimetral central (Nginx Proxy Manager) y túneles cifrados salientes de Cloudflare sin apertura de puertos en el firewall del host.
+Se compone de tres subsistemas desacoplados + scripts de kernel:
+1. **`dmz/`**: Define la red ciega `stratum_dmz` (`10.201.0.0/26`, `ip_range: 10.201.0.32/27`, `internal: true`) y el contenedor `stratum-dmz-anchor`.
+2. **`database/`**: Motores centrales PostgreSQL 16 (`scram-sha-256`) y MongoDB 8.0 (`rs0`) en `stratum_database_internal` (`10.201.0.192/28`, `internal: true`), mediados por `nginx-database` (`stratum-database-core`), que bloquea explícitamente `${NPM_DMZ_IP}` (`deny 10.201.0.10;`).
+3. **`gateway/`**: Ejecuta únicamente el multiplexor HTTP/L7 central `stratum-gateway-npm` (`10.201.0.10` en DMZ) conectado a todas las bahías `stratum_<org>_ingress` vía `docker-compose.bays.yml` y expuesto administrativamente solo en `127.0.0.1` o Tailscale (`100.64.0.0/10`) sobre `stratum_npm_admin_local`.
 
 ---
 
-## 2. Requisitos del Servidor y del Sistema Operativo
+## 2. Prerrequisitos del Host Linux y Pool `/28`
 
-* **Sistema Operativo:** Linux (Ubuntu 22.04/24.04 LTS, Debian 12, o RHEL 9).
-* **Motor de Contenedores:** Docker Engine v24.0+ y Docker Compose v2.20+.
-* **Herramientas de Soporte:** `curl`, `jq`, `openssl`, `git`.
-* **Privilegios:** Acceso administrativo `sudo` para inicializar volúmenes y permisos.
+* **Sistema Operativo:** Host Linux real (`x86_64` o `arm64`, Ubuntu 22.04/24.04 LTS o Debian 12) con netfilter `DOCKER-USER`. *(Las verificaciones finales de aislamiento kernel y firewall no deben realizarse en Docker Desktop para Windows/macOS.)*
+* **Motor:** Docker Engine v24.0+ y Docker Compose v2.20+.
+* **Verificación previa de colisión de rutas (obligatoria):** Antes de crear redes, verifique en el servidor que `10.200.0.0/16` y `10.201.0.0/16` no se solapen con rutas VPC, VPN o LAN existentes:
+  ```bash
+  ip route show | grep -E '10\.20[01]\.' || echo "Sin colisión en tabla de rutas"
+  docker network ls
+  ```
+* **Configuración única de `/etc/docker/daemon.json`:**
+  ```json
+  {
+    "default-address-pools": [
+      { "base": "10.200.0.0/16", "size": 28 }
+    ],
+    "live-restore": true
+  }
+  ```
+  Aplique el cambio con `sudo systemctl restart docker`.
 
 ---
 
@@ -54,24 +66,15 @@ Se compone de tres subsistemas desacoplados:
 
 ```
 stratum-core/
-├── dmz/                    # Fase 1: Red perimetral DMZ y contenedor de anclaje
-│   ├── docker-compose.yml
-│   └── README.md
-├── database/               # Fase 2: Motores de persistencia y proxy L4
-│   ├── docker-compose.yml
-│   ├── .env.example
-│   ├── nginx/
-│   │   └── nginx.conf
-│   └── README.md
-├── gateway/                # Fase 3: Ingress perimetral y túneles
-│   ├── docker-compose.yml
-│   ├── .env.example
-│   └── README.md
-├── docs/                   # Documentación y registros de arquitectura
-│   ├── adr/                # Architectural Decision Records (ADR-0001, 0002, 0003)
-│   └── MANUAL_DE_USO.md    # Este manual de operaciones
-├── LICENSE                 # Apache License, Version 2.0
-└── README.md               # Resumen ejecutivo del repositorio
+├── scripts/
+│   ├── init-core-networks.sh   # stratum_tunnel (10.201.0.64/26) y stratum_outbound opcional
+│   ├── stratum-firewall.sh     # Cadenas DOCKER-USER IPv4/IPv6 + systemd
+│   └── verify-isolation.sh     # Auditoría en vivo de aislamiento y bahías
+├── dmz/                        # Red DMZ 10.201.0.0/26 (ip_range .32/27) + anchor
+├── database/                   # Postgres 16 + MongoDB 8.0 + proxy L4 (nginx.conf.template)
+├── gateway/                    # NPM central + docker-compose.bays.yml
+├── tests/validate_specs.py     # Validador Compose + paridad 1:1 .env.example
+└── docs/                       # ADRs (0001-0008) y este manual
 ```
 
 ---
@@ -79,22 +82,13 @@ stratum-core/
 ## 4. Secuencia de Despliegue Obligatoria
 
 ```text
-Paso 0: ../scripts/init-core-networks.sh + sudo ./scripts/stratum-firewall.sh apply
-        (Crea stratum_egress con enable_icc=false y asegura DOCKER-USER en el kernel)
-                         │
-                         ▼
-Paso 1: dmz/      ───► Crea stratum_dmz (internal: true) y levanta anchor
-                         │
-                         ▼
-Paso 2: database/ ───► Conecta proxy L4 a stratum_dmz y arranca Postgres 16 / Mongo 8.0
-                         │
-                         ├───► Escenario Mono-Org (`unique-org` / `unique-org-dedicated`):
-                         │     Paso 3a: gateway/ con `docker compose --profile unique-org up -d`
-                         │              (cloudflared + NPM con NPM_ADMIN_BIND + stratum-apps-gatekeeper)
-                         │
-                         └───► Escenarios Multi-Org (`multi-org` / `multi-org-dedicated`):
-                               Paso 3b: Omitir gateway/ e iniciar directamente cada `stratum-org`
-                                        con `--profile multi-org --profile cache --profile tunnel`
+Paso 0: daemon.json (/28) + verify routes + ./scripts/init-core-networks.sh + stratum-firewall.sh apply
+Paso 1: dmz/        ───► Crea stratum_dmz (10.201.0.0/26, internal: true)
+Paso 2: database/   ───► Arranca Postgres 16 / MongoDB 8.0 + proxy L4 (deny NPM_DMZ_IP)
+Paso 3: gateway/    ───► Arranca NPM central (10.201.0.10 + admin localhost/Tailscale)
+Paso 4: stratum-org/tunnel/ ──► Crea bahía stratum_<org>_ingress + cloudflared
+Paso 5: stratum-org/        ──► Arranca router + Valkey ACL en stratum_<org>_internal
+Paso 6: workloads/          ──► Aplicaciones en perfil delegated | isolated | test
 ```
 
 ---
@@ -103,16 +97,16 @@ Paso 2: database/ ───► Conecta proxy L4 a stratum_dmz y arranca Postgres
 
 ```bash
 cd /ruta/a/stratum-core
-./scripts/init-core-networks.sh
+./scripts/init-core-networks.sh            # Opcional: añadir --with-outbound
 sudo ./scripts/stratum-firewall.sh apply
-sudo ./scripts/stratum-firewall.sh install-systemd   # Persistencia tras reinicio
+sudo ./scripts/stratum-firewall.sh install-systemd
 
 cd dmz
 cp .env.example .env && chmod 600 .env
 docker compose up -d
 ```
 
-### Verificación
+Verificación esperada:
 ```bash
 docker network inspect stratum_dmz --format '{{.Internal}}'
 # Salida esperada: true
@@ -120,121 +114,49 @@ docker network inspect stratum_dmz --format '{{.Internal}}'
 
 ---
 
-## 6. Fase 2: Despliegue de la Capa de Persistencia Aislada (database/)
-
-Navegue al directorio de base de datos, configure variables e inicie los motores:
+## 6. Fase 2: Despliegue de la Capa de Persistencia Aislada (`database/`)
 
 ```bash
 cd /ruta/a/stratum-core/database
-cp .env.example .env
-nano .env
-```
-
-### Inyección de Secretos Maestros
-Genere contraseñas seguras para los superusuarios de PostgreSQL y MongoDB:
-
-```bash
+cp .env.example .env && chmod 600 .env
 POSTGRES_ROOT_PASS=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 24)
 MONGO_ROOT_PASS=$(openssl rand -base64 32 | tr -dc 'a-zA-Z0-9' | head -c 24)
-
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$POSTGRES_ROOT_PASS|" .env
 sed -i "s|^MONGO_ROOT_PASSWORD=.*|MONGO_ROOT_PASSWORD=$MONGO_ROOT_PASS|" .env
-```
-
-### Puesta en Marcha
-```bash
 docker compose up -d
-```
-
-### Comprobación de Servicios
-```bash
 docker compose ps
 ```
-Debe observar en estado `healthy`:
-* `stratum-database-nginx` (Proxy L4 Stream)
-* `stratum-database-postgres` (PostgreSQL 16)
-* `stratum-database-mongodb` (MongoDB 7.0 clúster rs0)
+
+Contenedores saludables esperados: `stratum-database-nginx`, `stratum-database-postgres`, `stratum-database-mongodb`.
 
 ---
 
-## 7. Fase 3: Despliegue del Gateway `unique-org` (`gateway/`, solo Mono-Organización)
-
-> En arquitectura **Multi-Organización (`multi-org`)**, cada `stratum-org` despliega su propio túnel directamente hacia su router (`stratum_<org>_ingress`), por lo que **no** es necesario levantar `gateway/`.
-
-En entornos de **Mono-Organización (`unique-org` / `unique-org-dedicated`)**:
+## 7. Fase 3: Despliegue del Gateway Central NPM (`gateway/`)
 
 ```bash
 cd /ruta/a/stratum-core/gateway
 cp .env.example .env && chmod 600 .env
-# Configure CF_TUNNEL_TOKEN y NPM_ADMIN_BIND (127.0.0.1 o IP Tailscale 100.64.0.0/10; NUNCA 0.0.0.0)
-docker compose --profile unique-org up -d
-
-# Alternativa sin puerto en host (acceso admin NPM únicamente por Cloudflare Access/WARP):
-docker compose -f docker-compose.yml -f docker-compose.tunnel-admin.yml --profile unique-org up -d
+# Revise NPM_ADMIN_BIND (127.0.0.1 por defecto o IP Tailscale 100.64.0.0/10; NUNCA 0.0.0.0)
+docker compose up -d
 ```
 
-### Verificación del Gateway y Gatekeeper
-```bash
-docker compose ps
-../scripts/verify-isolation.sh --mode unique-org
-```
-- El túnel `stratum-gateway-cloudflared` conecta solo `stratum_egress` y `stratum_gateway_internal`.
-- `stratum-gateway-npm` enruta HTTP desde `stratum_gateway_internal` hacia `stratum-apps-gatekeeper:8080` en `stratum_dmz`, enviando en cada Proxy Host:
-  ```nginx
-  proxy_set_header X-Stratum-Upstream "app-<proyecto>";
-  proxy_set_header X-Stratum-Port "<puerto>";
-  ```
-- Desde `stratum_applications`, el puerto `8080` de `stratum-apps-gatekeeper` rechaza conexiones con `403 Forbidden`; las apps únicamente pueden consumir L4 en `stratum-database-nginx:5432` o `:27017`.
+* `gateway/.env` configura `COMPOSE_FILE=docker-compose.yml:docker-compose.bays.yml`. Al crear organizaciones con `stratum org create <org>`, `stratum-cli` conecta la bahía `stratum_<org>_ingress` al NPM vivo y regenera `docker-compose.bays.yml` de forma atómica.
+* En cada Proxy Host de NPM apunte al router de la organización (`nginx-org-<org>:80` sobre `stratum_dmz`) con credenciales robustas + MFA en `:81`.
 
 ---
 
 ## 8. Verificación Integral de Salud y Aislamiento
 
-Puede auditar el estado global de la plataforma ejecutando Stratum-CLI:
-
 ```bash
+./scripts/verify-isolation.sh
+python3 tests/validate_specs.py --core-only
 stratum doctor
 ```
 
-O inspeccionando directamente el aislamiento de red:
-```bash
-# 1. Verificar que la red ciega de datos NO tenga salida externa
-docker network inspect stratum_database_internal --format '{{.Internal}}'
-# Salida esperada: true
-
-# 2. Verificar que los motores de DB no publiquen puertos en el host
-docker port stratum-database-postgres
-docker port stratum-database-mongodb
-# Salida esperada: (vacío, sin puertos mapeados en el host)
-```
-
 ---
 
-## 9. Operaciones de Respaldo y Restauración Central
+## 9. Operaciones de Respaldo y Troubleshooting
 
-### Respaldo Determinista con Stratum-CLI
-```bash
-# Respaldar la base de datos de PostgreSQL de un servicio de un inquilino
-stratum backup isora portal --engine postgres
-
-# Respaldar la base de datos documental de MongoDB de un servicio de un inquilino
-stratum backup isora overleaf --engine mongo
-```
-
-Los respaldos se almacenan cifrados o comprimidos con marca de tiempo en la ruta configurada (por defecto `stratum-backups/`).
-
----
-
-## 10. Resolución de Problemas Frecuentes (Troubleshooting)
-
-### Error: `network stratum_dmz already exists` al desplegar dmz/
-* **Causa:** La red ya fue creada previamente por Docker.
-* **Solución:** `docker compose up -d` la adoptará sin problemas. Si hay inconsistencia, ejecute `docker network prune` (asegurándose de que no afecte otros servicios).
-
-### Error: MongoDB Replica Set `rs0` no se autoconfigura
-* **Causa:** El contenedor transitorio `mongodb-init-replicaset` corrió antes de que el motor completara el arranque en frío.
-* **Solución:**
-  ```bash
-  docker compose restart mongodb-init-replicaset
-  docker compose logs mongodb-init-replicaset
-  ```
+* **Respaldos:** `stratum backup <org> <servicio> --engine postgres|mongo`
+* **Error en `/healthz` de `nginx-database`:** Verifique que `NPM_DMZ_IP` esté definido en `database/.env` y que `./nginx/nginx.conf.template` esté montado en modo lectura (`envsubst` genera `/tmp/nginx.conf`).
+* **Bahía desconectada tras recrear NPM:** Ejecute `stratum doctor --reconcile` para reconectar bahías activas y regenerar `gateway/docker-compose.bays.yml`.

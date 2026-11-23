@@ -1,6 +1,6 @@
 # ADR-0003: Sovereign Local Redis per Tenant instead of Centralized Redis
 
-* **Status:** Accepted
+* **Status:** Superseded in part by [ADR-0005](0005-valkey-in-memory-cache-acl.md) *(in-memory cache/broker standardized on sovereign Valkey under BSD-3-Clause with `--aclfile` isolation)*
 * **Deciders:** Sandra Gabriela Puerto Torres
 * **Date:** 2026-10
 * **Technical Domain:** In-Memory Caching, Message Bus & Tenant Isolation
