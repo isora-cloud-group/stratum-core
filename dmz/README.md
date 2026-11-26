@@ -13,7 +13,7 @@
 
 `dmz` is a foundational component of the Stratum platform. It provisions
 and maintains `stratum_dmz` (`internal: true`, IPv6 disabled, default `10.201.0.0/26` with
-dynamic `ip_range: 10.201.0.32/27`), the air-gapped Docker network that serves as the convergence
+dynamic `ip_range: 10.201.0.32/27`), the isolated internal Docker network (`internal: true`) that serves as the convergence
 plane between Central NPM (`gateway/` at fixed `NPM_DMZ_IP=10.201.0.10`), per-organization routers
 (`stratum-org`), and the Layer 4 database proxy (`database/`).
 

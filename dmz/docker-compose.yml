@@ -16,7 +16,7 @@
 # ----------------------------------------------------------------------------
 # This component does not host business services. It exists solely to
 # provision and maintain the shared Docker network `stratum_dmz`
-# (`internal: true`), which serves as the air-gapped convergence boundary
+# (`internal: true`), which serves as the isolated internal convergence boundary
 # between central `gateway` (NPM), `stratum-org` routers, and the
 # Layer 4 persistence proxy (`database`).
 #

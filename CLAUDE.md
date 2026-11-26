@@ -51,5 +51,6 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7
 ```
 
 ## Attribution & Legal
-- **Author & Copyright:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+- **Architect, Designer & Project Owner:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group *(architect and designer; not the code creator)*
+- **Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*
 - **License:** Apache License, Version 2.0 (Apache-2.0)
