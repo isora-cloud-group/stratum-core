@@ -4,7 +4,7 @@
 ## Stratum Sovereign Multi-Tenant Architecture
 ### Isolation-by-Design Tooling Suite
 
-[![Commercial Brand & Distributor](https://img.shields.io/badge/Distributor-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
+[![Umbrella Organization](https://img.shields.io/badge/Umbrella%20Org-Isora%20Cloud%20Group-0ea5e9?style=for-the-badge&logo=cloud&logoColor=white)](https://isora.com.co)
 [![Architect & Designer](https://img.shields.io/badge/Architect%20%26%20Designer-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-f59e0b?style=for-the-badge&logo=shield&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
 [![GitHub](https://img.shields.io/badge/GitHub-@sandra--puerto-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sandra-puerto)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-Sandra%20Gabriela%20Puerto%20Torres%20(SGPT)-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sandra-puerto/)
@@ -29,7 +29,7 @@
 >
 > 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
 
-Architecture conceived and designed by **Sandra Gabriela Puerto Torres (SGPT)**, distributed under the commercial brand **Isora Cloud Group**, and implemented with AI engineering support from **Google Antigravity AI** (lead agentic architecture & pair programming) and **DeepSeek** (initial v1 synthesis). Stratum addresses the cost and complexity of hosting single- or multi-organization workloads on shared private infrastructure while keeping **ingress paths, credentials, caches, and data tiers separated** without port collisions.
+Architecture conceived and designed by **Sandra Gabriela Puerto Torres (SGPT)**, centralized under the umbrella organization **Isora Cloud Group** and released freely to the community, and implemented with AI engineering support from **Google Antigravity AI** (lead agentic architecture & pair programming) and **DeepSeek** (initial v1 synthesis). Stratum addresses the cost and complexity of hosting single- or multi-organization workloads on shared private infrastructure while keeping **ingress paths, credentials, caches, and data tiers separated** without port collisions.
 
 ---
 
@@ -234,7 +234,7 @@ stratum-core/
 ## 9. Architecture, Design & Ownership
 
 * **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT) *(architect and designer; not the code creator)*
-* **Commercial Brand & Distributor:** Isora Cloud Group
+* **Umbrella Organization:** Isora Cloud Group *(non-commercial project organization; released freely to the community without consulting or SLAs)*
 * **Profiles & Social:** [GitHub: @sandra-puerto](https://github.com/sandra-puerto) · [LinkedIn: Sandra Gabriela Puerto Torres](https://www.linkedin.com/in/sandra-puerto/) · [sandrapuerto.com](https://sandrapuerto.com)
 * **Code Generation & AI Engineering:**
   * **Google Antigravity AI:** Source code generation, lead agentic pair programming, multi-tenant isolation, architectural evolution and security hardening.

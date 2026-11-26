@@ -48,7 +48,7 @@ If the report contains sensitive information, encrypt the communication or arran
 
 ## 3. Response Timeline
 
-The following timeline is committed on a best-effort basis:
+Stratum is released freely to the community without commercial support or binding SLAs. The following windows are voluntary, non-binding targets only:
 
 | Stage | Target |
 |---|---|
