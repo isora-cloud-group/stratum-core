@@ -6,7 +6,7 @@
 #
 # Component ......... database
 # Function .......... Multi-engine persistence tier (Relational and Document persistence)
-#                     protected behind an air-gapped network
+#                     protected behind an isolated internal network (internal: true)
 #                     and a hardened Layer 4 TCP Stream Boundary Proxy.
 # Artifact .......... docker-compose.yml
 # Revision .......... 2.0.0
@@ -17,7 +17,7 @@
 # ----------------------------------------------------------------------------
 # The database tier implements the Stratum Boundary Client Pattern:
 #
-#   - Air-Gapped Network (`database_internal`): Marked with `internal: true`.
+#   - Isolated Internal Network (`database_internal`): Marked with `internal: true`.
 #     Persistence engines have ZERO access to the public internet and CANNOT
 #     be reached directly from the DMZ or web applications.
 #   - Layer 4 Boundary TCP Proxy (`nginx-database`): The only container with
@@ -33,7 +33,7 @@
 # 2. DEPLOYMENT PREREQUISITES & ORDER
 # ----------------------------------------------------------------------------
 #   1. dmz/        -> provisions stratum_dmz network
-#   2. gateway/    -> deploys Cloudflare Tunnel & Nginx Proxy Manager
+#   2. gateway/    -> deploys Central Nginx Proxy Manager (NPM)
 #   3. database/   (this component) -> deploys persistence tier & proxy
 #
 # ============================================================================
