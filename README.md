@@ -233,12 +233,12 @@ stratum-core/
 
 ## 9. Author & Ownership
 
-* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT)
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT) *(architect and designer; not the code creator)*
 * **Commercial Brand & Distributor:** Isora Cloud Group
 * **Profiles & Social:** [GitHub: @sandra-puerto](https://github.com/sandra-puerto) · [LinkedIn: Sandra Gabriela Puerto Torres](https://www.linkedin.com/in/sandra-puerto/) · [sandrapuerto.com](https://sandrapuerto.com)
-* **AI Implementation & Engineering:**
-  * **Google Antigravity AI:** Lead agentic pair programming, multi-tenant isolation, architectural evolution and security hardening.
-  * **DeepSeek:** Initial foundational synthesis and v1 prototype engineering.
+* **Code Generation & AI Engineering:**
+  * **Google Antigravity AI:** Source code generation, lead agentic pair programming, multi-tenant isolation, architectural evolution and security hardening.
+  * **DeepSeek:** Code generation and initial foundational v1 synthesis.
 * **Approach:** *Systems should be financially viable, structurally separated and resilient, without requiring oversized cloud budgets.*
 * **Intended use cases:** self-hosted platforms for small organizations, agencies hosting several clients, and managed-service scenarios on private infrastructure.
 * **Stack:** PHP/Laravel, Linux, Docker, Proxmox VE, Cloudflare Tunnel, Nginx
@@ -251,7 +251,7 @@ stratum-core/
 
 ## 10. License
 
-Distributed under the **Apache License, Version 2.0 (Apache-2.0)**. See [LICENSE](LICENSE) for the full text.
+Distributed solely under the **Apache License, Version 2.0 (Apache-2.0)** (not registered with DNDA). See [LICENSE](LICENSE) for the full text.
 
 ---
 
